@@ -73,6 +73,18 @@ function controllers() {
 const microtasks = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 
+test('clearing quota credentials and endpoint overrides deployment values in the saved settings', async () => {
+  const { Settings } = controllers()
+  const base = { planApiKeyEnv: 'PREVIOUS_KEY', planQuotaUrl: 'https://previous.example/quota' }
+  const scope = { base, value: { ...base }, mutate: () => true }
+  const card = new Settings(scope)
+  card.change('planApiKeyEnv', '')
+  card.change('planQuotaUrl', '')
+  assert.equal(await card.flush(), true)
+  for (const field of Object.keys(base)) assert.equal(scope.value[field], '')
+  card.dispose()
+})
+
 test('autosave batches rapid changes, waits for host confirmation and dismisses only its own toast', async () => {
   const { Settings, timers } = controllers()
   const gate = deferred()

@@ -52,6 +52,19 @@ test('notices: a lone completion inside the window is shown as itself, not as "1
   assert.ok(speak(seen[1]).body.includes('『改 bug』'))
 })
 
+test('later attention and failure notices supersede buffered completions for their own session', () => {
+  const { notices, seen, fire } = harness()
+  for (const id of ['first', 'waiting', 'other', 'failed', 'waiting']) notices.push(ev('completed', id))
+  notices.push(ev('approval', 'waiting'))
+  notices.push(ev('failed', 'failed'))
+  fire()
+  assert.deepEqual(seen.map(n => [n.type, n.key]), [
+    ['completed', 'first'], ['approval', 'waiting'], ['failed', 'failed'], ['completed', 'other'],
+  ])
+  notices.settle(new Set())
+  assert.deepEqual([seen.at(-1).kind, seen.at(-1).key], ['withdraw', 'waiting'])
+})
+
 test('notices: "needs you" is taken back once the session stops waiting, a completion is not', () => {
   const { notices, seen } = harness(0)
   notices.push(ev('choice', 'A'))

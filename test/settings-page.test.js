@@ -157,11 +157,23 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
   assert.equal(fields().planName.text, 'Kimi Code · Allegro')
   assert.equal(fields().planPrice.text, '199')
   assert.equal(fields().planQuota.text, '每 5 小时 ≈ 1000 次')
-  // Switching provider clears the preset fields and suggests the provider's key reference.
-  selects[0].props.onChange({ target: { value: 'kimi' } })
+  // Both the reference and endpoint can be inherited from the deployment.
+  values.planApiKeyEnv = 'PERSONAL_KIMI_KEY'
+  values.planQuotaUrl = 'https://previous.example/quota'
+  const chooseProvider = value => {
+    const picker = collect(render(Component(props))).find(node => node.props?.id === 'notify-tray-planProvider')
+    picker.props.onChange({ target: { value } })
+  }
+  chooseProvider('custom')
   assert.equal(fields().planId.text, '')
   assert.equal(fields().planName.text, '')
+  assert.equal(fields().planApiKeyEnv.text, '')
+  assert.equal(fields().planQuotaUrl.text, '')
+  face.edit('planApiKeyEnv', 'PERSONAL_CUSTOM_KEY')
+  face.edit('planQuotaUrl', 'https://custom.example/quota')
+  chooseProvider('kimi')
   assert.equal(fields().planApiKeyEnv.text, 'KIMI_API_KEY')
+  assert.equal(fields().planQuotaUrl.text, '')
   // "Copy listed price" stages the custom price in the listed currency.
   const copy = nodes.find(n => n.type === 'button' && n.children.includes(dictionaries[options.locale].zh.fillCustom))
   copy.props.onClick()

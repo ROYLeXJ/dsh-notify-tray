@@ -204,6 +204,30 @@ test.after(() => {
   setTimeout(() => process.exit(0), 50).unref()
 })
 
+test('a settings snapshot leaves queued tray clicks for the next notification poll', async () => {
+  const { createHost } = await import('../lib/host/context.js')
+  const { setupRoutes } = await import('../lib/host/routes.js')
+  const ctx = fakeCtx()
+  const routes = {}
+  ctx.services.webServer = { register: route => { routes[route.path] = route } }
+  ctx.services.connection = { requestRejection: () => undefined }
+  const host = createHost(ctx, {})
+  host.notices = { seq: 0 }
+  host.trayStatus = () => ({})
+  setupRoutes(ctx, host)
+  const read = query => {
+    const res = { setHeader() {}, end(body) { this.body = JSON.parse(body) } }
+    routes['/notify-tray/state'].handler({ method: 'GET', url: '/notify-tray/state?' + query }, res)
+    return res.body
+  }
+  host.focusQueue.push('S1', 'S2')
+  const settings = read('after=-2')
+  assert.deepEqual(settings.focus, [])
+  assert.equal(read('after=-2&rev=' + settings.rev).unchanged, true)
+  assert.deepEqual(read('lite=1&after=-1').focus, ['S1', 'S2'])
+  assert.deepEqual(read('lite=1&after=-1').focus, [])
+})
+
 test('settings mascot serves the upper-body peeking sprite through the guarded host route', async () => {
   const { setupRoutes } = await import('../lib/host/routes.js')
   const ctx = fakeCtx()

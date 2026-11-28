@@ -56,7 +56,7 @@ The spend and plan section shows daily spend, the current model, and its API pri
 - **Spend:** Auto prefers DeepSeek account balance changes, using estimates while billing catches up. Other providers use token usage and unit prices. These figures are estimates; the provider's bill is authoritative.
 - **Prices:** Your prices take priority, followed by DSH's model catalog, built-in prices, or the bundled models.dev snapshot. Custom prices and the exchange rate are under **Advanced**.
 - **Plans:** Choosing a provider and plan fills preset values. Expand the plan details to edit the name, price, period, balance, and quota.
-- **Automatic quota:** Enter the credential reference name saved in DSH's Models page, or an environment-variable name, under **API key reference**. Clicking **Refresh** saves pending settings before querying quota. Enter the reference name, not the secret itself. Providers without a quota endpoint allow manual values or blank fields.
+- **Automatic quota:** Enter the credential reference name saved in DSH's Models page, or an environment-variable name, under **API key reference**. Clicking **Refresh** saves pending settings before querying quota. Enter the reference name, not the secret itself. Providers without a quota endpoint allow manual values or blank fields. Switching providers selects the new provider’s quota endpoint and key reference. If you use a custom key name, enter it again for the new provider.
 - **Query failures:** The page shows the reason and credential sources tried. Check the reference name, permissions, and selected provider before refreshing.
 
 Plan presets and price snapshots may lag behind provider changes and can be overridden. A subscription's price and API token spend are shown separately.
