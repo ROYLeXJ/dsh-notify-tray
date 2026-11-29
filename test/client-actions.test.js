@@ -182,18 +182,18 @@ test('navigation does not discard queued changes; plugin disposal cancels schedu
   assert.equal(writes, 1)
 })
 
-function manager({ origin = { update: 'registry', source: 'dsh-notify-tray@0.1.8' }, versions = [], outcome = 'applied' } = {}) {
+function manager({ origin = { update: 'registry', source: 'dsh-notify-tray@0.1.8' }, versions = [] } = {}) {
   const calls = []
   return {
     calls,
     listBundles: async () => ({ ok: true, value: [{ name: 'dsh-notify-tray', version: '0.1.8', ...origin }] }),
     listVersions: async (...args) => { calls.push(['list', ...args]); return { ok: true, value: { status: 'listed', installed: '0.1.8', registry: 'https://registry.npmjs.org/', versions } } },
-    updateBundle: async (...args) => { calls.push(['update', ...args]); return { ok: true, value: { step: 'install', result: { application: outcome } } } },
+    updateBundle: () => assert.fail('only the native Plugins panel can start installation'),
   }
 }
 const available = { version: '0.1.9', bundle: true, prerelease: false }
 
-test('updates offer only compatible stable bundles, and use the exact host version and registry on click', async () => {
+test('the update card offers the compatible stable version and only opens the native Plugins panel', async () => {
   const { Updates } = controllers()
   const remote = manager({ versions: [
     { ...available, version: '0.3.0', incompatible: {} },
@@ -201,18 +201,15 @@ test('updates offer only compatible stable bundles, and use the exact host versi
     { ...available, version: '0.2.0', deprecated: 'old' },
     { ...available, version: '0.1.10', bundle: false }, available,
   ] })
-  let flushed = 0
-  const controller = new Updates(() => remote, async () => { flushed++; return true })
+  const events = []
+  const controller = new Updates(() => remote, async () => { events.push('saved'); return true }, () => { events.push('opened'); return true })
   await controller.check()
   assert.equal(controller.snapshot.candidate, '0.1.9')
-  assert.equal(remote.calls.filter(c => c[0] === 'update').length, 0, 'checking never installs')
-  await controller.update()
-  assert.equal(flushed, 1)
-  const call = remote.calls.find(c => c[0] === 'update')
-  assert.equal(call[1], 'dsh-notify-tray')
-  assert.equal(call[2], '0.1.9')
-  assert.equal(call[3].registry, 'https://registry.npmjs.org/')
-  assert.equal(controller.snapshot.phase, 'updated')
+  assert.deepEqual(events, [])
+  await controller.open()
+  assert.deepEqual(events, ['saved', 'opened'])
+  assert.equal(controller.snapshot.installed, '0.1.8')
+  assert.equal(controller.snapshot.phase, 'available')
 })
 
 test('the legacy updatable flag still permits registry checks', async () => {
@@ -234,7 +231,7 @@ test('Git, local, and ineligible installs never request registry versions', asyn
     const controller = new Updates(() => remote, async () => true)
     await controller.check()
     assert.equal(controller.snapshot.phase, phase)
-    await controller.update()
+    await controller.open()
     assert.equal(remote.calls.length, 0)
   }
   const unavailable = new Updates(() => undefined, async () => true)
@@ -242,45 +239,44 @@ test('Git, local, and ineligible installs never request registry versions', asyn
   assert.equal(unavailable.snapshot.phase, 'unavailable')
 })
 
-test('updates wait for settings, prevent double clicks, and distinguish restart from connection loss', async () => {
-  const { Updates } = controllers()
-  const remote = manager({ versions: [available], outcome: 'restart-required' })
-  const gate = deferred()
-  const controller = new Updates(() => remote, () => gate.promise)
-  await controller.check()
-  const updating = controller.update()
-  await controller.update()
-  assert.equal(remote.calls.filter(c => c[0] === 'update').length, 0)
-  gate.resolve(true)
-  await updating
-  assert.equal(remote.calls.filter(c => c[0] === 'update').length, 1)
-  assert.equal(controller.snapshot.phase, 'restart')
-  const failedSave = new Updates(() => remote, async () => false)
-  await failedSave.check()
-  await failedSave.update()
-  assert.equal(failedSave.snapshot.error, 'updateSaveFirst')
-  assert.equal(remote.calls.filter(c => c[0] === 'update').length, 1)
-  remote.updateBundle = async () => { throw new Error('disconnected') }
-  const disconnected = new Updates(() => remote, async () => true)
-  await disconnected.check()
-  await disconnected.update()
-  assert.equal(disconnected.snapshot.phase, 'unknown')
-})
-
-test('check failures and rollback outcomes are not reported as a successful update', async () => {
+test('opening Plugins waits for pending settings, ignores double clicks and cancels on disposal', async () => {
   const { Updates } = controllers()
   const remote = manager({ versions: [available] })
+  let opened = 0
+  const open = () => { opened++; return true }
+  const gate = deferred()
+  const controller = new Updates(() => remote, () => gate.promise, open)
+  await controller.check()
+  const first = controller.open()
+  await controller.open()
+  assert.equal(opened, 0)
+  gate.resolve(true)
+  await first
+  assert.equal(opened, 1)
+  const failedSave = new Updates(() => remote, async () => false, open)
+  await failedSave.check()
+  await failedSave.open()
+  assert.equal(failedSave.snapshot.error, 'updateSaveFirst')
+
+  const saving = deferred()
+  const unloaded = new Updates(() => remote, () => saving.promise, open)
+  await unloaded.check()
+  const pending = unloaded.open()
+  unloaded.dispose()
+  saving.resolve(true)
+  await pending
+  assert.equal(opened, 1)
+})
+
+test('an unavailable native navigation service gives manual directions; failed checks never open Plugins', async () => {
+  const { Updates } = controllers()
+  const remote = manager({ versions: [available] })
+  const controller = new Updates(() => remote, async () => true, () => false)
+  await controller.check()
+  await controller.open()
+  assert.equal(controller.snapshot.phase, 'manual')
   remote.listVersions = async () => ({ ok: true, value: { status: 'refused', reason: 'network offline' } })
-  const controller = new Updates(() => remote, async () => true)
   await controller.check()
   assert.equal(controller.snapshot.phase, 'error')
   assert.equal(controller.snapshot.error, 'network offline')
-  for (const [application, expected] of [['applied', 'restored'], ['failed', 'broken']]) {
-    const remote = manager({ versions: [available] })
-    remote.updateBundle = async () => ({ ok: true, value: { result: { application: 'failed' }, restore: { application } } })
-    const controller = new Updates(() => remote, async () => true)
-    await controller.check()
-    await controller.update()
-    assert.equal(controller.snapshot.phase, expected)
-  }
 })

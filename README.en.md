@@ -92,8 +92,8 @@ In DSH, open **Plugins → Add plugin** and enter `dsh-notify-tray`. To select a
 The **Updates** card at the bottom of the sidebar settings page:
 
 - Checks when you open the page, or when you click **Check for updates**.
-- Offers **Update now** for a compatible, non-deprecated stable release. Clicking saves settings first, then asks DSH's native plugin manager to update.
-- Never installs automatically. DSH handles compatibility checks and recovery on failure. The page distinguishes completion, a required restart, restoration, and an unconfirmed outcome.
+- When a compatible stable release is available, **Update in Plugins** saves pending settings and opens Whale Notify Station in DSH’s built-in plugin manager.
+- Under **Versions**, select the release and confirm. DSH shows progress, the result, and any restart prompt there. The whale’s sidebar entry can disappear while DSH replaces the old version. Wait for completion before restarting.
 - Explains why local-directory and Git installations cannot use this update path. Once a release is published to npm, switch to an npm installation through plugin management to enable online updates.
 
 If the settings page in 0.1.8 or 0.1.9 says that plugin update access or APIs are unavailable, open **Plugins → Whale Notify Station → Versions** in DSH. Expand the version list and select the release to install. Restart DSH when prompted.
