@@ -182,11 +182,11 @@ test('navigation does not discard queued changes; plugin disposal cancels schedu
   assert.equal(writes, 1)
 })
 
-function manager({ local = false, versions = [], outcome = 'applied' } = {}) {
+function manager({ origin = { update: 'registry', source: 'dsh-notify-tray@0.1.8' }, versions = [], outcome = 'applied' } = {}) {
   const calls = []
   return {
     calls,
-    listBundles: async () => ({ ok: true, value: [{ name: 'dsh-notify-tray', version: '0.1.8', updatable: !local, source: local ? 'link:/work/plugin' : '^0.1.8' }] }),
+    listBundles: async () => ({ ok: true, value: [{ name: 'dsh-notify-tray', version: '0.1.8', ...origin }] }),
     listVersions: async (...args) => { calls.push(['list', ...args]); return { ok: true, value: { status: 'listed', installed: '0.1.8', registry: 'https://registry.npmjs.org/', versions } } },
     updateBundle: async (...args) => { calls.push(['update', ...args]); return { ok: true, value: { step: 'install', result: { application: outcome } } } },
   }
@@ -215,14 +215,28 @@ test('updates offer only compatible stable bundles, and use the exact host versi
   assert.equal(controller.snapshot.phase, 'updated')
 })
 
-test('local installs and missing APIs are explained without querying or replacing a local copy', async () => {
+test('the legacy updatable flag still permits registry checks', async () => {
   const { Updates } = controllers()
-  const remote = manager({ local: true })
+  const remote = manager({ origin: { updatable: true }, versions: [available] })
   const controller = new Updates(() => remote, async () => true)
   await controller.check()
-  assert.equal(controller.snapshot.phase, 'local')
-  await controller.update()
-  assert.equal(remote.calls.length, 0)
+  assert.equal(controller.snapshot.candidate, '0.1.9')
+})
+
+test('Git, local, and ineligible installs never request registry versions', async () => {
+  const { Updates } = controllers()
+  for (const [origin, phase] of [
+    [{ update: 'git', source: 'owner/repo#commit' }, 'local'],
+    [{ source: 'link:/work/plugin' }, 'local'],
+    [{ source: 'dsh-notify-tray@0.1.8' }, 'unavailable'],
+  ]) {
+    const remote = manager({ origin, versions: [available] })
+    const controller = new Updates(() => remote, async () => true)
+    await controller.check()
+    assert.equal(controller.snapshot.phase, phase)
+    await controller.update()
+    assert.equal(remote.calls.length, 0)
+  }
   const unavailable = new Updates(() => undefined, async () => true)
   await unavailable.check()
   assert.equal(unavailable.snapshot.phase, 'unavailable')

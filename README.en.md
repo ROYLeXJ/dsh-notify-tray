@@ -96,7 +96,7 @@ The **Updates** card at the bottom of the sidebar settings page:
 - Never installs automatically. DSH handles compatibility checks and recovery on failure. The page distinguishes completion, a required restart, restoration, and an unconfirmed outcome.
 - Explains why local-directory and Git installations cannot use this update path. Once a release is published to npm, switch to an npm installation through plugin management to enable online updates.
 
-DSH's native plugin management update controls remain available. Restart DSH when requested.
+If the settings page in 0.1.8 or 0.1.9 says that plugin update access or APIs are unavailable, open **Plugins → Whale Notify Station → Versions** in DSH. Expand the version list and select the release to install. Restart DSH when prompted.
 
 To develop or try unpublished code, install a local checkout:
 
