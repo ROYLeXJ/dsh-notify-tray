@@ -36,7 +36,7 @@ function render(node, depth = 0) {
 }
 const collect = (tree, out = []) => { if (tree && typeof tree === 'object') { if (!Array.isArray(tree)) out.push(tree); for (const c of Array.isArray(tree) ? tree : tree.children ?? []) collect(c, out) } return out }
 
-test('sidebar opens the settings main panel and plugin details have no config page', () => {
+test('DSH Settings and the sidebar shortcut edit the same whale preferences', async () => {
   let factory
   const sandbox = { window: { __ModuleLoader__: { load: ({ factory: f }) => { factory = f } } }, console, fetch: () => Promise.reject(new Error('offline')), setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {} } }
   vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), sandbox)
@@ -47,7 +47,6 @@ test('sidebar opens the settings main panel and plugin details have no config pa
   const dictionaries = {}
   const values = { notifyCompleted: true, notifyChoice: true, notifyInput: false, notifyApproval: true, notifyFailed: true, suppressWhenFocused: true, sound: true, tray: true, showSpendInTitle: false, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, balancePollMinutes: 5, priceSource: 'auto', customPriceCurrency: 'CNY', exchangeRate: 7.2, planProvider: 'none', planId: '', planPeriod: 'month', planCurrency: 'CNY', planAutoQuota: true, quotaPollMinutes: 10 }
   const cctx = {
-    inject(names, fn) { assert.deepEqual(Array.from(names), ['layout']); fn(this) },
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     effect: fn => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) },
@@ -57,14 +56,20 @@ test('sidebar opens the settings main panel and plugin details have no config pa
   }
   client.apply(cctx)
 
-  assert.equal(registrations.length, 2, 'one main panel and its sidebar entry; no plugin-detail settings')
-  assert.deepEqual(registrations.map(r => [r.options.name, r.options.key ?? r.options.id]), [['main', 'notify-tray'], ['sidebar.panellist', 'notify-tray']])
-  assert.equal(registrations[1].options.label(), '小鲸鱼通知站')
-  assert.equal(registrations[1].Component({ size: 18 }).props.width, 18)
-  const { options, Component } = registrations[0]
+  const entry = name => registrations.find(r => r.options.name === name)
+  const { options, Component } = entry('settings.section')
+  const main = entry('main')
+  assert.equal(options.id, entry('settings.section.icon').options.id)
+  assert.equal(options.label(), '小鲸鱼通知站')
+  assert.equal(entry('settings.section.icon').Component({ size: 18 }).props.width, 18)
   const face = options.inject()
   const t = cctx.locale.bind(options.locale)
-  const props = { t, view: 'page', useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
+  let closed = 0
+  const props = { t, close: () => closed++, useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
+  assert.equal(main.options.inject().hooks.notifyTray, face.hooks.notifyTray)
+  const mainIds = collect(render(main.Component({ ...props, close: undefined }))).map(node => node.props.id).filter(Boolean)
+  const sectionIds = collect(render(Component(props))).map(node => node.props.id).filter(Boolean)
+  assert.ok(sectionIds.length > 0 && sectionIds.every(id => !mainIds.includes(id)))
 
   assert.ok(JSON.stringify(render(Component(props))).includes(dictionaries[options.locale].zh.summary))
   // Folded: the first screen is the five notify checkboxes, sound, the whale, its label and the plan picker.
@@ -84,7 +89,7 @@ test('sidebar opens the settings main panel and plugin details have no config pa
   const input = nodes.find(n => n.type === 'Checkbox' && n.props.label === dictionaries[options.locale].zh.notifyInput)
   assert.equal(input.props.checked, false)
   input.props.onChange(true)
-  assert.equal(face.hooks.notifyTray.getSnapshot().fields.notifyInput.text, 'on')
+  assert.equal(main.options.inject().hooks.notifyTray.getSnapshot().fields.notifyInput.text, 'on')
   // Unfolded: every other option is still there.
   client.__settingsLive.open.advanced = true
   nodes = collect(render(Component(props)))
@@ -98,6 +103,13 @@ test('sidebar opens the settings main panel and plugin details have no config pa
   sound.props.onChange(false)
   assert.equal(face.hooks.notifyTray.getSnapshot().fields.sound.text, 'off')
   assert.equal(face.hooks.notifyTray.getSnapshot().dirty, true)
+  // The settings dialog closes only after a successful jump to the Plugins panel.
+  for (const opened of [false, true]) {
+    const updateProps = { ...props, useNotifyUpdate: select => select({ phase: 'available' }), openPluginUpdate: async () => opened }
+    const button = collect(render(Component(updateProps))).find(node => node.type === 'button' && node.children.includes(t('openPluginUpdate')))
+    await button.props.onClick()
+    assert.equal(closed, opened ? 1 : 0)
+  }
   for (const dispose of disposers) dispose()
 })
 
@@ -117,7 +129,6 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
   const dictionaries = {}
   const values = { planProvider: 'kimi', planId: '', planPeriod: 'month', planCurrency: 'CNY', planAutoQuota: true, quotaPollMinutes: 10, priceSource: 'auto', customPriceCurrency: 'CNY', exchangeRate: 7.2, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, balancePollMinutes: 5 }
   const cctx = {
-    inject(names, fn) { assert.deepEqual(Array.from(names), ['layout']); fn(this) },
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     effect: fn => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) },
@@ -126,7 +137,7 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
     slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
   }
   client.apply(cctx)
-  const { options, Component } = registrations[0]
+  const { options, Component } = registrations.find(r => r.options.name === 'main')
   assert.equal(options.name, 'main')
   const face = options.inject()
   const t = cctx.locale.bind(options.locale)
@@ -201,7 +212,6 @@ async function renderFor(platform, navigatorPlatform) {
   const dictionaries = {}
   const values = { tray: true, sound: true, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, planProvider: 'none' }
   client.apply({
-    inject(names, fn) { assert.deepEqual(Array.from(names), ['layout']); fn(this) },
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     effect: fn => { fn() },
@@ -210,7 +220,7 @@ async function renderFor(platform, navigatorPlatform) {
     slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
   })
   if (platform !== undefined) await client.__settingsLive.loadState()
-  const { options, Component } = registrations[0]
+  const { options, Component } = registrations.find(r => r.options.name === 'settings.section')
   const face = options.inject()
   const zh = dictionaries[options.locale].zh
   const props = { t: key => zh[key] ?? `?${key}`, view: 'page', useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
@@ -260,12 +270,13 @@ test('host: no status-bar whale on Windows', async () => {
   assert.ok(TRAY_PLATFORMS.has('darwin') && TRAY_PLATFORMS.has('linux'))
 })
 
-test('sidebar and main panel wait for layout and settings, and clean up on disable or reload', () => {
+test('settings entries follow slot availability, language and host enablement', () => {
   let factory
   const registrations = new Map()
   const dictionaries = {}
   const disposers = []
-  let mountLayout
+  const readySlots = new Set(['settings.section', 'settings.section.icon'])
+  const slotMounts = new Map()
   let syncSettings
   let served = false
   let currentLanguage = 'zh'
@@ -273,7 +284,6 @@ test('sidebar and main panel wait for layout and settings, and clean up on disab
   const ctx = {
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
-    inject: (names, mount) => { assert.deepEqual(Array.from(names), ['layout']); mountLayout = () => mount(ctx) },
     effect: fn => { const dispose = fn(); if (dispose) disposers.push(dispose) },
     locale: {
       register: (ns, dict) => { dictionaries[ns] = dict; return () => { delete dictionaries[ns] } },
@@ -293,7 +303,13 @@ test('sidebar and main panel wait for layout and settings, and clean up on disab
       },
     },
     slots: {
-      inject: (_name, register) => register(),
+      inject: (name, register) => {
+        let stop
+        const mount = () => { stop = register() }
+        slotMounts.set(name, mount)
+        if (readySlots.has(name)) mount()
+        return () => { stop?.(); slotMounts.delete(name) }
+      },
       register: (options, Component) => {
         const key = `${options.name}:${options.key ?? options.id}`
         assert.ok(!registrations.has(key), 'no duplicate slot entries')
@@ -310,24 +326,30 @@ test('sidebar and main panel wait for layout and settings, and clean up on disab
   const client = factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
   client.apply(ctx)
   assert.equal(namespace, 'notify-tray', 'existing saved settings namespace is reused')
-  assert.equal(registrations.size, 0, 'layout not ready')
-  mountLayout()
   assert.equal(registrations.size, 0, 'host settings not served')
   served = true
   syncSettings()
+  const section = registrations.get('settings.section:notify-tray')
+  assert.equal(section.options.label(), '小鲸鱼通知站', 'settings can open before the main sidebar mounts')
   assert.equal(registrations.size, 2)
+  for (const slot of ['main', 'sidebar.panellist']) {
+    readySlots.add(slot)
+    slotMounts.get(slot)()
+  }
   const sidebar = registrations.get('sidebar.panellist:notify-tray')
   assert.ok(registrations.has(`main:${sidebar.options.id}`), 'sidebar navigates to a registered main panel')
   assert.equal(sidebar.options.label(), '小鲸鱼通知站')
   currentLanguage = 'en'
+  assert.equal(section.options.label(), 'Whale Notify Station')
   assert.equal(sidebar.options.label(), 'Whale Notify Station', 'sidebar follows live language changes')
   served = false
   syncSettings()
-  assert.equal(registrations.size, 0, 'disabling the host removes both entries')
+  assert.equal(registrations.size, 0, 'disabling the host removes its settings and shortcuts')
   served = true
   syncSettings()
-  assert.equal(registrations.size, 2, 're-enabling restores one pair of entries')
+  assert.equal(registrations.size, 4, 're-enabling restores each entry once')
   for (const dispose of disposers.reverse()) dispose()
-  assert.equal(registrations.size, 0, 'client unload removes both entries')
+  assert.equal(registrations.size, 0, 'client unload removes all entries')
+  assert.equal(slotMounts.size, 0)
   assert.equal(syncSettings, undefined, 'client unload stops the host namespace watch')
 })

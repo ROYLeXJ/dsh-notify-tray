@@ -6,16 +6,16 @@ Get notified when tasks finish, fail, or need your attention. On macOS / Linux, 
 
 ## Get started
 
-1. Install and enable the plugin, then click **Whale Notify Station** (the whale icon) in DSH's **left sidebar**. The icon also works when the sidebar is collapsed.
+1. Install and enable the plugin, then open **Settings → Whale Notify Station** in DSH. The whale icon in the main sidebar opens the same settings.
 2. Under notifications, choose which events should alert you and whether to play a sound.
 3. On macOS / Linux, enable the status-bar whale. macOS also offers text, a count, or just the icon beside the whale.
 4. Changes **save automatically**, about half a second after you stop editing. A **Settings saved** banner confirms success; there is no Save button.
 
 Failed saves retain your changes and offer **Retry saving**. Correct invalid input before saving. Leaving this page does not discard queued changes.
 
-The plugin detail page contains this user guide in Chinese by default, with a link to this English version. Notification, status-bar, spend, and plan settings all live in the sidebar page.
+The plugin detail page contains this user guide in Chinese by default, with a link to this English version. Notification, status-bar, spend, and plan settings are available under **Settings → Whale Notify Station**.
 
-Existing settings and spend records are retained after an update. Restart DSH if the new entry is missing. If the sidebar has moved it into **More**, you can find and pin it there.
+Existing settings and spend records are retained after an update. If the Settings entry is missing, check that the plugin is enabled and restart DSH.
 
 ## Notifications
 
@@ -47,7 +47,7 @@ Click the whale to see running tasks, pending actions, recent results, daily usa
 | Linux (UOS / Deepin / Kylin / KDE and others) | System notifications and a system-tray whale with state colors |
 | Windows | System notifications; this plugin does not provide a Windows tray icon or tray settings |
 
-If you hide the whale from its menu, use **Show the status-bar icon again** in the sidebar settings page. No restart is needed. GNOME generally needs an AppIndicator extension to display the tray icon.
+If you hide the whale from its menu, use **Show the status-bar icon again** in the whale settings page. No restart is needed. GNOME generally needs an AppIndicator extension to display the tray icon.
 
 ## Spend and plans
 
@@ -73,7 +73,7 @@ Keep the channel on **Auto** and the DSH window running. The macOS system fallba
 
 **Why are there no whale icon settings on Windows?**
 
-This plugin implements only notifications on Windows. Status-bar features are for macOS / Linux. The DSH sidebar settings entry appears on all three platforms.
+This plugin implements only notifications on Windows. Status-bar features are for macOS / Linux. The **Settings → Whale Notify Station** entry appears on all three platforms.
 
 **Spend or quota looks wrong?**
 
@@ -89,7 +89,7 @@ In DSH, open **Plugins → Add plugin** and enter `dsh-notify-tray`. To select a
 
 ### Online updates
 
-The **Updates** card at the bottom of the sidebar settings page:
+The **Updates** card at the bottom of the whale settings page:
 
 - Checks when you open the page, or when you click **Check for updates**.
 - When a compatible stable release is available, **Update in Plugins** saves pending settings and opens Whale Notify Station in DSH’s built-in plugin manager.
