@@ -1,6 +1,6 @@
 // End-to-end over a fake cordis context: host apply() → route → client.js poll → Notification.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -27,7 +27,7 @@ function fakeCtx() {
 
 const vol = value => ({ get: () => value })
 
-test('host route feeds client notifications and click opens the session', async () => {
+test('session events update state without emitting browser notifications', async () => {
   const { apply } = await import('../lib/index.js')
   const ctx = fakeCtx()
   const routes = {}
@@ -35,7 +35,7 @@ test('host route feeds client notifications and click opens the session', async 
   ctx.services.connection = { requestRejection: () => undefined }
   apply(ctx, {
     notifyCompleted: vol(true), notifyFailed: vol(true), notifyApproval: vol(true), notifyChoice: vol(true), notifyInput: vol(false),
-    channel: vol('auto'), suppressWhenFocused: vol(true), sound: vol(false), tray: vol(false),
+    channel: vol('off'), suppressWhenFocused: vol(true), sound: vol(false), tray: vol(false),
     showSpendInTitle: vol(true), spendSource: vol('auto'), currency: vol('CNY'), balancePollMinutes: vol(5), prices: vol({}), errorHoldMinutes: vol(10),
     priceSource: vol('auto'), customPriceCurrency: vol('CNY'), exchangeRate: vol(7), planProvider: vol('kimi'), planId: vol('cn-pro'), planPeriod: vol('month'), planCurrency: vol('CNY'), planRemaining: vol('68%'), planAutoQuota: vol(false), quotaPollMinutes: vol(10),
   })
@@ -92,18 +92,9 @@ test('host route feeds client notifications and click opens the session', async 
   ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { message: '网络错误' } } } })
 
   await tick()
-  // Wording comes from lib/voice.js (the whale speaks); every line names the session.
-  assert.deepEqual(shown.map(n => n.title.startsWith('🐳 ')), [true, true, true], 'input disabled by config')
-  assert.ok(shown.every(n => n.opts.body.includes('『写周报』')))
-  assert.equal(shown.length, 3)
-  assert.ok(shown[2].opts.body.includes('网络错误'))
-  assert.ok(shown.every(n => n.opts.tag === 'dsh-notify-tray:S1'), 'one notification per session: same tag replaces')
-
-  // No duplicates on the next poll; a click opens the session.
+  assert.equal(shown.length, 0, 'only the host may show notifications')
   await tick()
-  assert.equal(shown.length, 3)
-  shown[0].onclick()
-  assert.deepEqual(opened, ['S1'])
+  assert.deepEqual(opened, [], 'ordinary polling cannot switch sessions')
 
   // Tray click → focus queue → the window opens that session.
   const state = await call('/notify-tray/state?after=999')
@@ -136,34 +127,18 @@ test('host route feeds client notifications and click opens the session', async 
   assert.ok(catalog.providers.some(p => p.id === 'kimi' && p.plans.some(x => x.id === 'cn-pro')))
 })
 
-test('windows: a window that comes forward after a toast opens the toast\'s session, once', async () => {
-  const { apply } = await import('../lib/index.js')
-  const real = Object.getOwnPropertyDescriptor(process, 'platform')
-  Object.defineProperty(process, 'platform', { ...real, value: 'win32' })
-  try {
-    const ctx = fakeCtx()
-    const routes = {}
-    ctx.services.webServer = { register: r => { routes[r.path] = r; return () => {} } }
-    ctx.services.connection = { requestRejection: () => undefined }
-    apply(ctx, {
-      notifyCompleted: vol(true), notifyFailed: vol(true), notifyApproval: vol(true), notifyChoice: vol(true), notifyInput: vol(true),
-      channel: vol('system'), suppressWhenFocused: vol(true), sound: vol(false), tray: vol(false),
-      spendSource: vol('auto'), currency: vol('CNY'), balancePollMinutes: vol(5), prices: vol({}), errorHoldMinutes: vol(10),
-      priceSource: vol('auto'), planProvider: vol('none'), planAutoQuota: vol(false), quotaPollMinutes: vol(10),
-    })
-    assert.ok(routes['/notify-tray/raise'], 'in-window clicks can ask the host to raise the window')
-    const call = url => new Promise(resolve => {
-      const res = { headers: {}, setHeader(k, v) { this.headers[k] = v }, end(body) { resolve(JSON.parse(body)) } }
-      routes['/notify-tray/state'].handler({ method: 'GET', url }, res)
-    })
-    const session = { id: 'W1', header: { cwd: '/w/demo' } }
-    ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
-    assert.deepEqual((await call('/notify-tray/state?after=-1')).focus, [], 'a poll that did not just gain focus claims nothing')
-    assert.deepEqual((await call('/notify-tray/state?after=-1&claim=1')).focus, ['W1'])
-    assert.deepEqual((await call('/notify-tray/state?after=-1&claim=1')).focus, [], 'claimed once')
-  } finally {
-    Object.defineProperty(process, 'platform', real)
-  }
+test('Windows foreground polls deliver only explicit clicks from the correct profile, once', async () => {
+  const { issueWindowsClick, readWindowsClicks } = await import('../lib/windows-toast.js')
+  const root = mkdtempSync(join(tmpdir(), 'whale-clicks-'))
+  const dir = join(root, 'profile')
+  const ticket = id => issueWindowsClick(dir, id, 'dsh://open', root)
+  const first = ticket('A'), latest = ticket('B')
+  assert.deepEqual(readWindowsClicks(dir, { root }), [])
+  renameSync(join(root, first + '.pending'), join(root, first + '.clicked'))
+  assert.deepEqual(readWindowsClicks(dir + '-other', { root }), [])
+  assert.deepEqual(readWindowsClicks(dir, { root }), ['A'])
+  assert.deepEqual(readWindowsClicks(dir, { root }), [])
+  assert.ok(readFileSync(join(root, latest + '.pending'), 'utf8').endsWith('"B"'))
 })
 
 test('lite polls skip the money snapshot; the settings page gets `unchanged` for a rev it holds; answered questions are taken back', async () => {
@@ -174,7 +149,7 @@ test('lite polls skip the money snapshot; the settings page gets `unchanged` for
   ctx.services.connection = { requestRejection: () => undefined }
   apply(ctx, {
     notifyCompleted: vol(true), notifyFailed: vol(true), notifyApproval: vol(true), notifyChoice: vol(true), notifyInput: vol(true),
-    channel: vol('client'), suppressWhenFocused: vol(false), sound: vol(false), tray: vol(false),
+    channel: vol('off'), suppressWhenFocused: vol(false), sound: vol(false), tray: vol(false),
     spendSource: vol('auto'), currency: vol('CNY'), balancePollMinutes: vol(5), prices: vol({}), errorHoldMinutes: vol(10),
     priceSource: vol('auto'), planProvider: vol('none'), planAutoQuota: vol(false), quotaPollMinutes: vol(10),
   })
@@ -195,14 +170,9 @@ test('lite polls skip the money snapshot; the settings page gets `unchanged` for
   assert.equal(changed.unchanged, undefined, 'a session now waits: new snapshot')
   ctx.emit('session/event', session, { type: 'tool/result', data: { message: { toolCallId: 'c1' } } })
   const { events } = await call(`/notify-tray/state?lite=1&after=${lite.seq}`)
-  assert.deepEqual(events.map(e => [e.kind, e.type, e.key]), [['show', 'input', 'Q1'], ['withdraw', undefined, 'Q1']])
-  assert.ok(events[0].display.title.startsWith('🐳 '))
+  assert.deepEqual(events, [], 'native events never replay in browser clients')
 })
 
-test.after(() => {
-  // Host effects keep timers alive (ledger flush); dispose like cordis would.
-  setTimeout(() => process.exit(0), 50).unref()
-})
 
 test('a settings snapshot leaves queued tray clicks for the next notification poll', async () => {
   const { createHost } = await import('../lib/host/context.js')
@@ -250,4 +220,28 @@ test('settings mascot serves the upper-body peeking sprite through the guarded h
   const denied = request('GET')
   assert.equal(denied.statusCode, 403)
   assert.equal(denied.body, undefined)
+})
+
+test('legacy channels use native delivery, respect focus and withdraw in order', async () => {
+  const { setupNotifications } = await import('../lib/host/notify.js')
+  const { createHost } = await import('../lib/host/context.js')
+  for (const channel of ['auto', 'client', 'system', 'both', 'off']) {
+    const ctx = fakeCtx()
+    const host = createHost(ctx, { channel, notifyApproval: true, suppressWhenFocused: true })
+    const delivered = []
+    setupNotifications(ctx, host, {
+      send: async n => { delivered.push(['show', n.sessionId]); return true },
+      withdraw: async key => { delivered.push(['withdraw', key]); return true },
+    })
+    const session = { id: 'one' }
+    host.reportView('window', session.id)
+    const ask = () => host.tracker.sessionEvent(session, { type: 'approval/asked', data: { id: 'approve' } })
+    ask()
+    host.reportView('window', undefined)
+    ask()
+    host.tracker.sessionEvent(session, { type: 'approval/decided', data: { id: 'approve' } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(delivered, channel === 'off' ? [] : [['show','one'], ['withdraw','one']], channel)
+    for (const dispose of ctx.disposers || []) dispose?.()
+  }
 })

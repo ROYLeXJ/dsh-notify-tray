@@ -280,3 +280,16 @@ test('an unavailable native navigation service gives manual directions; failed c
   assert.equal(controller.snapshot.phase, 'error')
   assert.equal(controller.snapshot.error, 'network offline')
 })
+
+test('a legacy master mute becomes per-event choices when a type is enabled', async () => {
+  const { Settings } = controllers()
+  const value = { channel: 'off', notifyCompleted: true, notifyInput: true }
+  const card = new Settings({ base: {}, value, mutate: async () => true })
+  assert.equal(card.projection().fields.notifyCompleted.text, 'off')
+  card.change('notifyCompleted', 'on')
+  await card.flush()
+  assert.equal(value.channel, 'system')
+  assert.equal(value.notifyCompleted, true)
+  for (const key of ['notifyChoice', 'notifyInput', 'notifyApproval', 'notifyFailed']) assert.equal(value[key], false)
+  card.dispose()
+})

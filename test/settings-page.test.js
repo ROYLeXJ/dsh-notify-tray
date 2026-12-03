@@ -94,7 +94,7 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   client.__settingsLive.open.advanced = true
   nodes = collect(render(Component(props)))
   assert.equal(count(nodes, 'Switch'), 4, 'plus quiet-while-focused + spend in title')
-  assert.equal(count(nodes, 'SegmentedControl'), 6, 'plus channel, spend source, currency, price source, custom currency')
+  assert.equal(count(nodes, 'SegmentedControl'), 5, 'plus spend source, currency, price source, custom currency')
   assert.equal(count(nodes, 'SettingsValueField'), 6, 'failure hold, balance poll, three custom prices, exchange rate')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
   client.__settingsLive.open.advanced = false

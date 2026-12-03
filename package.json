@@ -1,6 +1,6 @@
 {
   "name": "dsh-notify-tray",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "DeepSeek Harness 通知 + 状态栏插件：任务完成、需要输入、需要选择时弹系统通知（macOS / Windows / Linux）；macOS 与 Linux（含 UOS、Deepin、麒麟）状态栏常驻小图标，显示任务进度与花费。Windows 没有状态栏，只弹通知。",
   "keywords": [
     "deepseek",
@@ -24,6 +24,7 @@
   },
   "files": [
     "lib",
+    "assets/notify-icon.png",
     "assets/mascot-peeking.png",
     "assets/mascot-peeking.prompt.txt",
     "assets/preview.svg",

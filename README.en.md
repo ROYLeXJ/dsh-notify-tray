@@ -19,14 +19,14 @@ Existing settings and spend records are retained after an update. If the Setting
 
 ## Notifications
 
-Five events are enabled by default: **completed, failed, approval needed, choice needed, and text input needed**. Clicking a notification sent by the DSH window opens its session.
+Five events are enabled by default: **completed, failed, approval needed, choice needed, and text input needed**.
 
 - Notifications for the session you are currently viewing are suppressed by default. Turn off the focused-session suppression option under **Advanced** if you want them anyway.
 - Each session keeps one notification. Answering a question or resolving an approval withdraws its attention notification, subject to platform support for the system channel.
 - Tasks that finish within a few seconds of each other have their later completion notifications grouped.
 - Manually stopping a task does not notify. Subagents do not notify separately.
 
-The notification channel defaults to **Auto**: a DSH window with notification permission sends notifications; otherwise the host uses system notifications. Usually you can leave this unchanged.
+All platforms use native system notifications. On Windows the sender uses the plugin name and icon. Turn individual event types on or off in settings.
 
 ## Status-bar whale
 
@@ -69,7 +69,7 @@ Confirm that the event type is enabled and the **Settings saved** banner appeare
 
 **Clicking a notification does not open its session?**
 
-Keep the channel on **Auto** and the DSH window running. The macOS system fallback using `osascript` cannot target a session; installing [terminal-notifier](https://github.com/julienXX/terminal-notifier) enables targeting and withdrawal. Windows system fallback notifications are subject to foreground-window restrictions; minimized windows can be restored.
+On Windows, click a notification to open its session. The macOS system fallback using `osascript` cannot target a session; installing [terminal-notifier](https://github.com/julienXX/terminal-notifier) enables targeting and withdrawal. Windows system fallback notifications are subject to foreground-window restrictions; minimized windows can be restored.
 
 **Why are there no whale icon settings on Windows?**
 
