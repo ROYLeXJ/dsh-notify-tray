@@ -49,6 +49,8 @@ Click the whale to see running tasks, pending actions, recent results, daily usa
 
 If you hide the whale from its menu, use **Show the status-bar icon again** in the whale settings page. No restart is needed. GNOME generally needs an AppIndicator extension to display the tray icon.
 
+On Linux desktops with an abstract D-Bus session socket, older Node runtimes (libuv before 1.48, including the official Node 20 builds) use the system package `xdg-dbus-proxy`. Filesystem sockets and newer runtimes connect directly.
+
 ## Spend and plans
 
 The spend and plan section shows daily spend, the current model, and its API prices.

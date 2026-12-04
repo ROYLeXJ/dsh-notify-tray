@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import dbus from '@deltachat/dbus-next'
-import { linuxNotify, linuxWithdraw, sessionBusAddress, startLinuxTray } from '../lib/tray/linux.js'
+import { clientBusAddress, linuxNotify, linuxWithdraw, startLinuxTray } from '../lib/tray/linux.js'
 
 const config = process.env.DBUS_CONFIG ?? fileURLToPath(new URL('./dbus-session.conf', import.meta.url))
 const args = [`--config-file=${config}`, '--nofork', '--print-address']
@@ -29,7 +29,7 @@ class Watcher extends Interface {
   RegisterStatusNotifierItem(service) { registered.push(service) }
 }
 Watcher.configureMembers({ methods: { RegisterStatusNotifierItem: { inSignature: 's' } } })
-const panel = dbus.sessionBus({ busAddress: sessionBusAddress() })
+const panel = dbus.sessionBus({ busAddress: await clientBusAddress() })
 await panel.requestName('org.kde.StatusNotifierWatcher', 0)
 panel.export('/StatusNotifierWatcher', new Watcher('org.kde.StatusNotifierWatcher'))
 
