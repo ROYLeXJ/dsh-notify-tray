@@ -1,18 +1,26 @@
 // Smoke-test the Linux StatusNotifierItem + dbusmenu export against a private
 // dbus-daemon (works on macOS with `brew install dbus`; the bundled
 // dbus-session.conf avoids the launchd-only session config there). Plays the
-// panel's role: a fake StatusNotifierWatcher, then reads the item and clicks a menu row.
+// roles of the desktop panel and notification server on a real session bus.
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
+import dbus from '@deltachat/dbus-next'
+import { linuxNotify, linuxWithdraw, sessionBusAddress, startLinuxTray } from '../lib/tray/linux.js'
 
 const config = process.env.DBUS_CONFIG ?? fileURLToPath(new URL('./dbus-session.conf', import.meta.url))
-const daemon = spawn('dbus-daemon', [`--config-file=${config}`, '--nofork', '--print-address'], { stdio: ['ignore', 'pipe', 'inherit'] })
+const args = [`--config-file=${config}`, '--nofork', '--print-address']
+const abstract = process.argv.includes('--abstract')
+if (abstract) args.push(`--address=unix:abstract=dsh-tray-${randomUUID()}`)
+const daemon = spawn('dbus-daemon', args, { stdio: ['ignore', 'pipe', 'inherit'] })
+process.once('exit', () => daemon.kill())
+setTimeout(() => { throw new Error('D-Bus smoke test timed out') }, 20_000).unref()
 const [chunk] = await once(daemon.stdout, 'data')
 process.env.DBUS_SESSION_BUS_ADDRESS = String(chunk).trim()
+if (abstract) assert.match(process.env.DBUS_SESSION_BUS_ADDRESS, /^unix:abstract=/u)
 
-const dbus = (await import('dbus-next')).default
 const { Interface } = dbus.interface
 
 // Fake panel: a StatusNotifierWatcher that records registrations.
@@ -21,12 +29,11 @@ class Watcher extends Interface {
   RegisterStatusNotifierItem(service) { registered.push(service) }
 }
 Watcher.configureMembers({ methods: { RegisterStatusNotifierItem: { inSignature: 's' } } })
-const panel = dbus.sessionBus()
+const panel = dbus.sessionBus({ busAddress: sessionBusAddress() })
 await panel.requestName('org.kde.StatusNotifierWatcher', 0)
 panel.export('/StatusNotifierWatcher', new Watcher('org.kde.StatusNotifierWatcher'))
 
 const actions = []
-const { startLinuxTray } = await import('../lib/tray/linux.js')
 const tray = await startLinuxTray({ onAction: a => actions.push(a), logger: console })
 assert.equal(registered.length, 1, 'item registered with the watcher')
 
@@ -67,7 +74,52 @@ await item.Activate(0, 0)
 await new Promise(r => setTimeout(r, 50))
 assert.deepEqual(actions, ['open:s2', 'show-app'])
 
+const sent = []
+const closed = []
+class Notifications extends Interface {
+  Notify(_app, replaces, _icon, title, body, buttons, hints) {
+    sent.push({ replaces, title, body, buttons, hints })
+    return replaces || 42
+  }
+  CloseNotification(id) {
+    closed.push(id)
+    this.NotificationClosed(id, 3)
+  }
+  ActionInvoked(id, action) { return [id, action] }
+  NotificationClosed(id, reason) { return [id, reason] }
+}
+Notifications.configureMembers({
+  methods: {
+    Notify: { inSignature: 'susssasa{sv}i', outSignature: 'u' },
+    CloseNotification: { inSignature: 'u' },
+  },
+  signals: {
+    ActionInvoked: { signature: 'us' },
+    NotificationClosed: { signature: 'uu' },
+  },
+})
+const server = new Notifications('org.freedesktop.Notifications')
+panel.export('/org/freedesktop/Notifications', server)
+await panel.requestName('org.freedesktop.Notifications', 0)
+
+const notice = { key: 's2', title: '周报', body: '需要选择' }
+const id = await linuxNotify(notice)
+assert.equal(sent[0].replaces, 0)
+assert.equal(sent[0].title, notice.title)
+assert.equal(sent[0].body, notice.body)
+assert.deepEqual(sent[0].buttons, ['default', '打开'])
+assert.equal(sent[0].hints['image-data'].signature, '(iiibiiay)')
+let onClick
+const clicked = new Promise(resolve => { onClick = resolve })
+assert.equal(await linuxNotify({ ...notice, body: '已更新', onClick }), id)
+assert.equal(sent[1].replaces, id)
+assert.equal(sent[1].body, '已更新')
+server.ActionInvoked(id, 'default')
+await clicked
+assert.equal(await linuxWithdraw(notice.key), true)
+assert.deepEqual(closed, [id])
+assert.equal(await linuxWithdraw(notice.key), false)
+
 await tray.stop()
-console.log('SNI smoke test passed')
-daemon.kill()
+console.log(`D-Bus tray and notification smoke test passed (${abstract ? 'abstract' : 'filesystem'} socket)`)
 process.exit(0)

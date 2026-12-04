@@ -203,7 +203,7 @@ test('linux: session bus address covers dbus-launch abstract sockets and the sys
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   assert.equal(sessionBusAddress({ DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' }), 'unix:path=/run/user/1000/bus')
-  // dbus-next needs a native module for abstract sockets; Node's net takes a NUL-prefixed path instead.
+  // Node's net connects to Linux abstract sockets using a NUL-prefixed path.
   assert.equal(sessionBusAddress({ DBUS_SESSION_BUS_ADDRESS: 'unix:abstract=/tmp/dbus-AbC123,guid=9f' }), 'unix:path=\0/tmp/dbus-AbC123,guid=9f')
   const runtime = mkdtempSync(join(tmpdir(), 'xdg-'))
   assert.throws(() => sessionBusAddress({ XDG_RUNTIME_DIR: runtime }), /D-Bus/u)

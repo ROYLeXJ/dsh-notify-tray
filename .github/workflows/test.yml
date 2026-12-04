@@ -25,5 +25,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Linux tray and notifications over D-Bus
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/sni-smoke.mjs
+          node scripts/sni-smoke.mjs --abstract
       - name: Package contents
         run: npm pack --dry-run
