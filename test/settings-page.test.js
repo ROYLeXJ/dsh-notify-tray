@@ -36,17 +36,27 @@ function render(node, depth = 0) {
 }
 const collect = (tree, out = []) => { if (tree && typeof tree === 'object') { if (!Array.isArray(tree)) out.push(tree); for (const c of Array.isArray(tree) ? tree : tree.children ?? []) collect(c, out) } return out }
 
-test('DSH Settings and the sidebar shortcut edit the same whale preferences', async () => {
-  let factory
-  const sandbox = { window: { __ModuleLoader__: { load: ({ factory: f }) => { factory = f } } }, console, fetch: () => Promise.reject(new Error('offline')), setTimeout, clearTimeout, localStorage: { getItem: () => null, setItem() {} } }
-  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), sandbox)
-  const client = factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
+const CLIENT_SOURCE = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 
+/** Evaluate lib/client.js in a browser-ish sandbox; `globals` (and `window`) override the stubs. */
+function loadClient({ window = {}, ...globals } = {}) {
+  let factory
+  vm.runInNewContext(CLIENT_SOURCE, {
+    console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
+    localStorage: { getItem: () => null, setItem() {} },
+    fetch: () => Promise.reject(new Error('offline')),
+    ...globals,
+    window: { __ModuleLoader__: { load: module => { factory = module.factory } }, ...window },
+  })
+  return factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
+}
+
+/** A client ctx whose slots, settings namespace and dictionaries are all ready at once. */
+function readyCtx(values) {
   const registrations = []
   const disposers = []
   const dictionaries = {}
-  const values = { notifyCompleted: true, notifyChoice: true, notifyInput: false, notifyApproval: true, notifyFailed: true, suppressWhenFocused: true, sound: true, tray: true, showSpendInTitle: false, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, balancePollMinutes: 5, priceSource: 'auto', customPriceCurrency: 'CNY', exchangeRate: 7.2, planProvider: 'none', planId: '', planPeriod: 'month', planCurrency: 'CNY', planAutoQuota: true, quotaPollMinutes: 10 }
-  const cctx = {
+  const ctx = {
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
     effect: fn => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) },
@@ -54,9 +64,19 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
     configForms: { get: () => ({ getSnapshot: () => ({ status: 'ready', writable: true, value: values }), subscribe: () => () => {} }), whileServed: (_ns, fn) => fn() },
     slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
   }
+  const entry = name => registrations.find(r => r.options.name === name)
+  return { ctx, disposers, dictionaries, entry }
+}
+
+/** The props DSH's slot host hands a registered page. */
+const pageProps = (face, extra) => ({ useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...extra, ...face })
+
+test('DSH Settings and the sidebar shortcut edit the same whale preferences', async () => {
+  const client = loadClient()
+  const values = { notifyCompleted: true, notifyChoice: true, notifyInput: false, notifyApproval: true, notifyFailed: true, suppressWhenFocused: true, sound: true, tray: true, showSpendInTitle: false, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, balancePollMinutes: 5, priceSource: 'auto', customPriceCurrency: 'CNY', exchangeRate: 7.2, planProvider: 'none', planId: '', planPeriod: 'month', planCurrency: 'CNY', planAutoQuota: true, quotaPollMinutes: 10 }
+  const { ctx: cctx, disposers, dictionaries, entry } = readyCtx(values)
   client.apply(cctx)
 
-  const entry = name => registrations.find(r => r.options.name === name)
   const { options, Component } = entry('settings.section')
   const main = entry('main')
   assert.equal(options.id, entry('settings.section.icon').options.id)
@@ -65,44 +85,73 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   const face = options.inject()
   const t = cctx.locale.bind(options.locale)
   let closed = 0
-  const props = { t, close: () => closed++, useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
+  const props = pageProps(face, { t, close: () => closed++ })
   assert.equal(main.options.inject().hooks.notifyTray, face.hooks.notifyTray)
   const mainIds = collect(render(main.Component({ ...props, close: undefined }))).map(node => node.props.id).filter(Boolean)
   const sectionIds = collect(render(Component(props))).map(node => node.props.id).filter(Boolean)
   assert.ok(sectionIds.length > 0 && sectionIds.every(id => !mainIds.includes(id)))
 
-  assert.ok(JSON.stringify(render(Component(props))).includes(dictionaries[options.locale].zh.summary))
-  // Folded: the first screen is the five notify checkboxes, sound, the whale, its label and the plan picker.
+  const zhDict = dictionaries[options.locale].zh
+  // The first screen: three module tiles on top, the notifications tab below them.
   const count = (nodes, type) => nodes.filter(n => n.type === type).length
+  const live = client.__settingsLive
   let nodes = collect(render(Component(props)))
-  const mascot = nodes.find(n => n.type === 'img' && n.props.className === 'dnt-mascot-sprite')
-  assert.equal(mascot.props.src, 'notify-tray/mascot?v=peeking-2', 'header uses the upper-body peeking sprite, not the cropped package icon')
-  assert.equal(mascot.props.draggable, false)
+  const heading = nodes.find(n => n.type === 'h1')
+  assert.deepEqual(heading.children, [zhDict.title], 'a plain DSH-style title')
+  assert.ok(nodes.some(n => n.type === 'p' && n.children.includes(zhDict.subtitle)), 'one short subtitle')
+  assert.equal(count(nodes, 'img'), 0, 'no hero artwork')
   assert.equal(count(nodes, 'SettingsForm'), 0, 'no manual-save footer or discard-on-unmount wrapper')
-  assert.ok(nodes.some(n => n.type === 'h2' && n.children.includes('版本更新')))
+  assert.ok(nodes.some(n => n.props.className === 'dnt-label' && n.children.includes(zhDict.version)), 'the version is the last row')
+  const tabs = nodes.filter(n => n.props.role === 'tab')
+  assert.deepEqual(tabs.map(n => n.props['aria-selected']), [true, false, false], 'notifications open first')
+  assert.deepEqual(nodes.filter(n => n.props.className === 'dnt-tile-label').map(n => n.children[0]), [zhDict.notify, zhDict.tray, zhDict.spend], 'three modules side by side')
   assert.equal(count(nodes, 'Checkbox'), 5, 'five notify checkboxes in one row')
-  assert.equal(count(nodes, 'Switch'), 2, 'sound + tray')
-  assert.equal(count(nodes, 'SegmentedControl'), 1, 'menu-bar label style')
-  assert.equal(count(nodes, 'SettingsValueField'), 0, 'no value fields on the first screen')
-  assert.equal(count(nodes, 'select'), 1, 'provider picker')
+  assert.equal(count(nodes, 'Switch'), 5, 'three module switches + sound + quiet-while-focused')
+  assert.equal(count(nodes, 'SegmentedControl'), 0)
+  assert.equal(count(nodes, 'select'), 0, 'spend options live in their own tab')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
-  const input = nodes.find(n => n.type === 'Checkbox' && n.props.label === dictionaries[options.locale].zh.notifyInput)
+  const input = nodes.find(n => n.type === 'Checkbox' && n.props.label === zhDict.notifyInput)
   assert.equal(input.props.checked, false)
   input.props.onChange(true)
   assert.equal(main.options.inject().hooks.notifyTray.getSnapshot().fields.notifyInput.text, 'on')
-  // Unfolded: every other option is still there.
-  client.__settingsLive.open.advanced = true
-  nodes = collect(render(Component(props)))
-  assert.equal(count(nodes, 'Switch'), 4, 'plus quiet-while-focused + spend in title')
-  assert.equal(count(nodes, 'SegmentedControl'), 5, 'plus spend source, currency, price source, custom currency')
-  assert.equal(count(nodes, 'SettingsValueField'), 6, 'failure hold, balance poll, three custom prices, exchange rate')
-  assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
-  client.__settingsLive.open.advanced = false
-  const sound = nodes.find(n => n.type === 'Switch' && n.props.label === dictionaries[options.locale].zh.sound)
+  const sound = nodes.find(n => n.type === 'Switch' && n.props.label === zhDict.sound)
   assert.equal(sound.props.checked, true)
   sound.props.onChange(false)
   assert.equal(face.hooks.notifyTray.getSnapshot().fields.sound.text, 'off')
   assert.equal(face.hooks.notifyTray.getSnapshot().dirty, true)
+
+  // Clicking a tile opens its tab; the whale's few options sit right in it.
+  tabs[1].props.onClick()
+  assert.equal(live.open.tab, 'tray')
+  nodes = collect(render(Component(props)))
+  assert.equal(count(nodes, 'Checkbox'), 0)
+  assert.equal(count(nodes, 'SegmentedControl'), 1, 'menu-bar label style')
+  assert.equal(count(nodes, 'Switch'), 4, 'three module switches + spend beside the icon')
+  assert.equal(count(nodes, 'SettingsValueField'), 1, 'failure hold')
+
+  // Spend: today's card and the plan picker; the rest folded under Advanced.
+  live.open.tab = 'spend'
+  nodes = collect(render(Component(props)))
+  assert.equal(count(nodes, 'select'), 1, 'provider picker')
+  assert.equal(count(nodes, 'SettingsValueField'), 0, 'no value fields until unfolded')
+  live.open.advanced = true
+  nodes = collect(render(Component(props)))
+  assert.equal(count(nodes, 'SegmentedControl'), 4, 'spend source, currency, price source, custom currency')
+  assert.equal(count(nodes, 'SettingsValueField'), 5, 'balance poll, exchange rate, three custom prices')
+  assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
+  live.open.advanced = false
+
+  // A tile's switch turns its module off and shows that tab, now empty.
+  live.open.tab = 'notify'
+  nodes = collect(render(Component(props)))
+  const traySwitch = nodes.find(n => n.type === 'Switch' && n.props.label === zhDict.tray)
+  traySwitch.props.onChange(false)
+  assert.equal(live.open.tab, 'tray')
+  assert.equal(face.hooks.notifyTray.getSnapshot().fields.tray.text, 'off')
+  nodes = collect(render(Component(props)))
+  assert.ok(nodes.some(n => n.props.className === 'dnt-empty' && n.children.includes(zhDict.moduleOff)))
+  assert.equal(nodes.find(n => n.props.className === 'dnt-tile' && n.props['data-on'] === false) !== undefined, true, 'the tile reads as off')
+  live.open.tab = 'notify'
   // The settings dialog closes only after a successful jump to the Plugins panel.
   for (const opened of [false, true]) {
     const updateProps = { ...props, useNotifyUpdate: select => select({ phase: 'available' }), openPluginUpdate: async () => opened }
@@ -114,38 +163,23 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
 })
 
 test('settings page: choosing a provider fills the plan preset and shows quota fields', async () => {
-  let factory
   const catalog = { providers: [{ id: 'kimi', name: 'Kimi', keyEnv: 'KIMI_API_KEY', pricingUrl: 'https://k/price', consoleUrl: 'https://k/console', quota: { kind: 'kimi-usage', url: 'https://api.kimi.com/coding/v1/usages' }, prices: [], plans: [{ id: 'allegro', name: 'Kimi Code · Allegro', price: 199, currency: 'CNY', period: 'month', quotaText: '每 5 小时 ≈ 1000 次' }] }] }
   const state = { pricing: { provider: 'kimi-coding', model: 'kimi-for-coding', name: 'Kimi For Coding', listed: { input: 0.95, cacheRead: 0.19, cacheWrite: 0, output: 4, currency: 'USD' }, effective: { input: 6.84, cacheRead: 1.37, output: 28.8, currency: 'CNY', source: 'catalog' } }, plan: { canFetch: true, fetchKind: 'kimi-usage', fetchUrl: 'https://api.kimi.com/coding/v1/usages', apiKeyEnv: 'KIMI_API_KEY', lines: ['额度 剩余 680 / 1000'], fetch: { ok: true, at: Date.now() }, remaining: '68%', remainingSource: 'api' }, catalogLoaded: true }
-  const sandbox = {
-    window: { __ModuleLoader__: { load: ({ factory: f }) => { factory = f } } }, console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
-    localStorage: { getItem: () => null, setItem() {} },
+  const client = loadClient({
     fetch: url => Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith('notify-tray/catalog') ? catalog : { ...state, boot: 'b', seq: 0, focus: [], events: [] }) }),
-  }
-  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), sandbox)
-  const client = factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
-  const registrations = []
-  const disposers = []
-  const dictionaries = {}
+  })
   const values = { planProvider: 'kimi', planId: '', planPeriod: 'month', planCurrency: 'CNY', planAutoQuota: true, quotaPollMinutes: 10, priceSource: 'auto', customPriceCurrency: 'CNY', exchangeRate: 7.2, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, balancePollMinutes: 5 }
-  const cctx = {
-    uiWorkspace: { openSession() {} },
-    sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
-    effect: fn => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) },
-    locale: { register: (ns, dict) => { dictionaries[ns] = dict; return () => {} }, bind: ns => key => dictionaries[ns]?.zh?.[key] ?? `?${key}` },
-    configForms: { get: () => ({ getSnapshot: () => ({ status: 'ready', writable: true, value: values }), subscribe: () => () => {} }), whileServed: (_ns, fn) => fn() },
-    slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
-  }
+  const { ctx: cctx, disposers, dictionaries, entry } = readyCtx(values)
   client.apply(cctx)
-  const { options, Component } = registrations.find(r => r.options.name === 'main')
-  assert.equal(options.name, 'main')
+  const { options, Component } = entry('main')
   const face = options.inject()
   const t = cctx.locale.bind(options.locale)
-  const props = { t, view: 'page', useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
+  const props = pageProps(face, { t, view: 'page' })
   // The page loads these from useEffect, which the React stub never runs.
   client.__settingsLive.loadCatalog()
   await client.__settingsLive.loadState()
   await new Promise(resolve => setTimeout(resolve, 0))
+  client.__settingsLive.open.tab = 'spend'
   client.__settingsLive.open.advanced = true
   client.__settingsLive.open.plan = true
   const nodes = collect(render(Component(props)))
@@ -192,67 +226,118 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
   assert.equal(fields().customPriceCurrency.text, 'USD')
   client.__settingsLive.open.advanced = false
   client.__settingsLive.open.plan = false
+  client.__settingsLive.open.tab = 'notify'
   for (const dispose of disposers) dispose()
 })
 
 /** Mount the page with the host reporting `platform`, and return what it renders. */
-async function renderFor(platform, navigatorPlatform) {
-  let factory
-  const sandbox = {
-    window: { __ModuleLoader__: { load: ({ factory: f }) => { factory = f } }, navigator: navigatorPlatform ? { platform: navigatorPlatform } : undefined },
-    console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
-    localStorage: { getItem: () => null, setItem() {} },
-    fetch: url => (platform === undefined
-      ? Promise.reject(new Error('offline'))
-      : Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith('notify-tray/catalog') ? { providers: [] } : { platform, boot: 'b', seq: 0, focus: [], events: [] }) })),
-  }
-  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), sandbox)
-  const client = factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
-  const registrations = []
-  const dictionaries = {}
-  const values = { tray: true, sound: true, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, planProvider: 'none' }
-  client.apply({
-    uiWorkspace: { openSession() {} },
-    sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
-    effect: fn => { fn() },
-    locale: { register: (ns, dict) => { dictionaries[ns] = dict; return () => {} }, bind: ns => key => dictionaries[ns]?.zh?.[key] ?? `?${key}` },
-    configForms: { get: () => ({ getSnapshot: () => ({ status: 'ready', writable: true, value: values }), subscribe: () => () => {} }), whileServed: (_ns, fn) => fn() },
-    slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
+async function renderFor(platform, navigatorPlatform, overrides = {}) {
+  const client = loadClient({
+    window: { navigator: navigatorPlatform ? { platform: navigatorPlatform } : undefined },
+    ...(platform !== undefined && {
+      fetch: url => Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith('notify-tray/catalog') ? { providers: [] } : { platform, boot: 'b', seq: 0, focus: [], events: [] }) }),
+    }),
   })
+  const { ctx, dictionaries, entry } = readyCtx({ tray: true, sound: true, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, planProvider: 'none', ...overrides })
+  client.apply(ctx)
   if (platform !== undefined) await client.__settingsLive.loadState()
-  const { options, Component } = registrations.find(r => r.options.name === 'settings.section')
+  const { options, Component } = entry('settings.section')
   const face = options.inject()
   const zh = dictionaries[options.locale].zh
-  const props = { t: key => zh[key] ?? `?${key}`, view: 'page', useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...face }
-  // Platform checks look at every option, folded or not.
+  const props = pageProps(face, { t: key => zh[key] ?? `?${key}`, view: 'page' })
+  // Platform checks look at every option, in every tab, folded or not.
   client.__settingsLive.open.advanced = true
-  const nodes = collect(render(Component(props)))
+  const nodes = []
+  for (const tab of ['notify', 'tray', 'spend']) {
+    client.__settingsLive.open.tab = tab
+    nodes.push(...collect(render(Component(props))))
+  }
   const labels = nodes.filter(n => n.type === 'Switch' || n.type === 'SegmentedControl' || n.type === 'SettingsValueField').map(n => n.props.label)
   const texts = JSON.stringify(nodes.map(n => [n.props.hint, ...n.children.filter(c => typeof c === 'string')]))
-  return { zh, labels, texts, summary: nodes.find(n => n.type === 'p').children[0], platform: client.__settingsLive.currentPlatform() }
+  return { zh, labels, texts, subtitle: nodes.find(n => n.type === 'p').children[0], platform: client.__settingsLive.currentPlatform() }
 }
 
 test('settings page on Windows: no status-bar section at all', async () => {
-  const { zh, labels, texts, summary, platform } = await renderFor('win32')
+  const { zh, labels, texts, subtitle, platform } = await renderFor('win32')
   assert.equal(platform, 'win32')
   for (const key of ['tray', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes']) assert.ok(!labels.includes(zh[key]), `${key} hidden`)
-  assert.ok(!texts.includes(zh.sectionTray), 'no status-bar section title')
-  assert.ok(labels.includes(zh.sound) && texts.includes(zh.soundHint_win32), 'sound explained for Windows')
-  assert.equal(summary, zh.summary_win32)
-  assert.ok(!summary.includes('状态栏里显示什么'))
+  assert.ok(!texts.includes(zh.groupTray), 'no status-bar group in Advanced')
+  assert.equal(subtitle, zh.subtitle_win32, 'no status bar on Windows: the subtitle never promises one')
+  assert.ok(labels.includes(zh.notify) && labels.includes(zh.spend) && labels.includes(zh.sound), 'notify and spend switches stay')
 })
 
 test('settings page on Linux: tray toggle and failure hold, no menu-bar label options', async () => {
-  const { zh, labels, texts } = await renderFor('linux')
+  const { zh, labels, texts, subtitle } = await renderFor('linux')
   assert.ok(labels.includes(zh.tray) && texts.includes(zh.trayHint_linux))
-  assert.ok(labels.includes(zh.errorHoldMinutes_linux))
+  assert.ok(labels.includes(zh.errorHoldMinutes), 'the same failure mark as macOS, no colour wording')
   assert.ok(!labels.includes(zh.titleStyle) && !labels.includes(zh.showSpendInTitle))
+  assert.equal(subtitle, zh.subtitle)
 })
 
 test('settings page on macOS: the whole status-bar section', async () => {
   const { zh, labels, texts } = await renderFor('darwin')
   for (const key of ['tray', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes']) assert.ok(labels.includes(zh[key]), `${key} shown`)
-  assert.ok(texts.includes(zh.soundHint_darwin))
+  assert.ok(texts.includes(zh.titleStyleHint_text), 'a sample of the label beside the icon')
+})
+
+/** Which module rows, switches and folds a macOS page shows for one combination. */
+async function modulesView(notify, tray, spend) {
+  const view = await renderFor('darwin', undefined, { notify, tray, spend })
+  const { zh, labels, texts } = view
+  return {
+    ...view,
+    switches: ['notify', 'tray', 'spend'].filter(key => labels.includes(zh[key])),
+    // Each module is told by a row only it shows while switched on.
+    sections: { notify: texts.includes(JSON.stringify(zh.notifyWhen)), money: texts.includes(JSON.stringify(zh.today)), advanced: texts.includes(JSON.stringify(zh.advanced)) },
+    has: key => labels.includes(zh[key]),
+  }
+}
+
+test('modules: all three on show every section, and spend beside the whale', async () => {
+  const v = await modulesView(true, true, true)
+  assert.deepEqual(v.switches, ['notify', 'tray', 'spend'])
+  assert.deepEqual(v.sections, { notify: true, money: true, advanced: true })
+  for (const key of ['sound', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes', 'suppressWhenFocused', 'spendSource']) assert.ok(v.has(key), key)
+})
+
+test('modules: any two on hide the third one\'s rows and every option that needs it', async () => {
+  // Notifications + whale: no money anywhere.
+  let v = await modulesView(true, true, false)
+  assert.deepEqual(v.sections, { notify: true, money: false, advanced: false }, 'Advanced belongs to the spend tab')
+  assert.ok(v.has('titleStyle') && v.has('errorHoldMinutes') && v.has('suppressWhenFocused'))
+  for (const key of ['showSpendInTitle', 'spendSource', 'currency', 'priceSource']) assert.ok(!v.has(key), `${key} hidden`)
+
+  // Notifications + spend: no whale options.
+  v = await modulesView(true, false, true)
+  assert.deepEqual(v.sections, { notify: true, money: true, advanced: true })
+  for (const key of ['titleStyle', 'showSpendInTitle', 'errorHoldMinutes']) assert.ok(!v.has(key), `${key} hidden`)
+  assert.ok(v.switches.includes('tray'), 'the whale can be switched back on')
+
+  // Whale + spend: no notification options.
+  v = await modulesView(false, true, true)
+  assert.deepEqual(v.sections, { notify: false, money: true, advanced: true })
+  for (const key of ['sound', 'suppressWhenFocused']) assert.ok(!v.has(key), `${key} hidden`)
+  assert.ok(v.has('showSpendInTitle') && v.has('titleStyle'))
+})
+
+test('modules: one on shows only its own tab; none on leaves just the tiles', async () => {
+  let v = await modulesView(true, false, false)
+  assert.deepEqual(v.sections, { notify: true, money: false, advanced: false })
+  assert.ok(v.has('sound') && v.has('suppressWhenFocused'))
+  for (const key of ['titleStyle', 'errorHoldMinutes', 'spendSource']) assert.ok(!v.has(key), `${key} hidden`)
+
+  v = await modulesView(false, true, false)
+  assert.deepEqual(v.sections, { notify: false, money: false, advanced: false })
+  assert.ok(v.has('titleStyle') && v.has('errorHoldMinutes') && !v.has('showSpendInTitle'))
+
+  v = await modulesView(false, false, true)
+  assert.deepEqual(v.sections, { notify: false, money: true, advanced: true })
+  assert.ok(v.has('spendSource') && !v.has('errorHoldMinutes') && !v.has('suppressWhenFocused'))
+
+  v = await modulesView(false, false, false)
+  assert.deepEqual(v.switches, ['notify', 'tray', 'spend'], 'every switch stays to turn things back on')
+  assert.deepEqual(v.sections, { notify: false, money: false, advanced: false })
+  assert.ok(v.texts.includes(JSON.stringify(v.zh.moduleOff)), 'each tab says its module is off')
 })
 
 test('settings page guesses the OS from the browser until the host answers', async () => {
@@ -264,14 +349,7 @@ test('settings page guesses the OS from the browser until the host answers', asy
   assert.ok(unknown.labels.includes(unknown.zh.titleStyle), 'unknown OS shows everything')
 })
 
-test('host: no status-bar whale on Windows', async () => {
-  const { TRAY_PLATFORMS } = await import('../lib/index.js')
-  assert.equal(TRAY_PLATFORMS.has('win32'), false)
-  assert.ok(TRAY_PLATFORMS.has('darwin') && TRAY_PLATFORMS.has('linux'))
-})
-
 test('settings entries follow slot availability, language and host enablement', () => {
-  let factory
   const registrations = new Map()
   const dictionaries = {}
   const disposers = []
@@ -318,12 +396,7 @@ test('settings entries follow slot availability, language and host enablement', 
       },
     },
   }
-  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), {
-    window: { __ModuleLoader__: { load: module => { factory = module.factory } } },
-    console, fetch: () => Promise.reject(new Error('offline')), setTimeout, clearTimeout,
-    localStorage: { getItem: () => null, setItem() {} },
-  })
-  const client = factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
+  const client = loadClient()
   client.apply(ctx)
   assert.equal(namespace, 'notify-tray', 'existing saved settings namespace is reused')
   assert.equal(registrations.size, 0, 'host settings not served')

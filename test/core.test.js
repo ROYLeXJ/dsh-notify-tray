@@ -74,7 +74,6 @@ test('tracker emits events and counts outcomes for top-level sessions only', () 
   const sum = t.summary()
   assert.deepEqual([sum.today.completed, sum.today.failed, sum.today.aborted], [1, 1, 1])
   assert.equal(sum.running, 0)
-  assert.equal(t.eventsAfter(2).length, 2)
 })
 
 test('ledger dedupes per (turn, step), counts retries, and diffs balance', () => {
@@ -92,7 +91,7 @@ test('ledger dedupes per (turn, step), counts retries, and diffs balance', () =>
   assert.equal(sum.tokens.input, 20)
   assert.equal(sum.tokens.output, 40)
   assert.equal(sum.tokens.cacheRead, 200)
-  assert.equal(sum.estimate, (20 * 2 + 200 * 0.5 + 40 * 8) / 1e6 > 0 ? Math.round((20 * 2 + 200 * 0.5 + 40 * 8) / 1e6 * 10000) / 10000 : 0)
+  assert.equal(sum.estimate, 0.0005, '(20×2 + 200×0.5 + 40×8) / 1e6, rounded to 4 places')
 
   l.balance([{ currency: 'CNY', balance: '50.00' }])
   l.balance([{ currency: 'CNY', balance: '48.50' }])
@@ -152,6 +151,17 @@ test('view: attention beats running; title says what needs you, never money', ()
   assert.equal(buildView({ ...running, running: 0, runningList: [] }, usage, {}, now).title, '')
   assert.equal(elapsed(now - 90 * 60_000, now), '1 小时 30 分')
   assert.equal(money(12.345, 'USD'), '$12.3')
+})
+
+test('view: without the spend module the whale shows tasks only, never money', () => {
+  const now = 1_000_000
+  const tasks = { running: 1, runningList: [{ sessionId: 'a', title: 'A', since: now }], waiting: [], recent: [], today: { completed: 2, failed: 0, aborted: 0 } }
+  const v = buildView(tasks, undefined, { showSpendInTitle: true }, now, undefined)
+  assert.equal(v.title, '运行中 1', 'no spend beside the whale')
+  assert.equal(v.menu.find(r => r.id === 'today').label, '今日 · 完成 2')
+  assert.deepEqual(v.menu.find(r => r.id === 'today').children.map(r => r.label), ['完成 2 · 失败 0'])
+  assert.equal(v.menu.find(r => r.id === 'account'), undefined)
+  assert.ok(!/[¥$]|余额|套餐|Token/u.test(JSON.stringify(v.menu) + v.tooltip))
 })
 
 test('view: recent failure shows error, idle otherwise', () => {

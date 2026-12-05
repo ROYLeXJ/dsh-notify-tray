@@ -79,7 +79,6 @@ test('notices: "needs you" is taken back once the session stops waiting, a compl
   notices.push(ev('completed', 'B'))
   notices.settle(new Set())
   assert.deepEqual(seen.map(n => n.kind), ['show', 'show', 'withdraw', 'show'])
-  assert.deepEqual(notices.after(2).map(n => n.seq), [3, 4])
 })
 
 test('windows / macos: notification keys map to a short toast tag and a terminal-notifier group', async () => {

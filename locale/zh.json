@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "小鲸鱼通知站",
-    "description": "任务完成、失败或需要你处理时弹通知，查看今日花费与套餐额度。点击左侧栏「小鲸鱼通知站」进行设置；此页为使用说明。macOS / Linux 支持状态栏小鲸鱼，Windows 仅提供通知。",
+    "description": "提供任务通知、状态栏小鲸鱼（macOS / Linux），查看今日花费与套餐额度",
     "detail": "README.md"
   }
 }

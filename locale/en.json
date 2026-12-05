@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Whale Notify Station",
-    "description": "Notifications when tasks finish, fail, or need your attention, with daily spend and plan quota. Open Whale Notify Station in the left sidebar to configure it; this page contains the user guide. The status-bar whale is available on macOS / Linux; Windows supports notifications only.",
+    "description": "Task notifications, status-bar whale (macOS / Linux), and daily spend & plan quota",
     "detail": "README.md"
   }
 }

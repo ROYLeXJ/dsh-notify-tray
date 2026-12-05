@@ -153,8 +153,7 @@ test('quota: parsers normalize each provider shape and fetchQuota reports errors
   assert.equal(ok.data.balance, 1.5)
   assert.equal(calls[0].auth, 'Bearer sk-x')
   const denied = await fetchQuota({ kind: 'deepseek-balance', url: 'https://x' }, 'sk-x', { fetchImpl: async () => ({ ok: false, status: 401, text: async () => '{"error":{"message":"invalid key"}}' }) })
-  assert.equal(denied.ok, false)
-  assert.equal(denied.error, 'HTTP 401：invalid key')
+  assert.deepEqual([denied.ok, denied.error, denied.status], [false, 'HTTP 401：invalid key', 401])
   const crashed = await fetchQuota({ kind: 'generic', url: 'https://x' }, 'k', { fetchImpl: async () => { throw new Error('offline') } })
   assert.equal(crashed.error, 'offline')
 })
@@ -282,10 +281,4 @@ test('quota: a fetch plan falls back from the saved key to the env var and recor
   assert.equal(stop.attempts.length, 1)
   assert.equal(failureHint({ error: '请求超时' }), '连不上查询接口，检查网络或代理')
   assert.equal(failureHint({ error: 'weird' }), undefined)
-})
-
-test('quota: fetchQuota keeps the HTTP status of a failure', async () => {
-  const fetchImpl = async () => ({ ok: false, status: 403, text: async () => '{"message":"forbidden"}' })
-  const reading = await fetchQuota({ url: 'https://x', kind: 'generic' }, 'k', { fetchImpl, now: () => 1 })
-  assert.deepEqual(reading, { ok: false, at: 1, error: 'HTTP 403：forbidden', status: 403 })
 })

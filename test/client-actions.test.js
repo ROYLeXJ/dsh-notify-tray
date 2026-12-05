@@ -150,7 +150,17 @@ test('invalid or read-only settings are never submitted; failures retain edits a
   assert.equal(await card.flush(), false)
   assert.equal(writes, 0)
   face.edit('exchangeRate', '7.3')
-  await card.flush()
+  const saving = card.flush()
+  await microtasks()
+  assert.equal(writes, 1)
+  assert.equal(card.store.getSnapshot().notice, null, 'a refusal is retried before it is reported')
+  assert.equal(card.store.getSnapshot().saving, true, 'the pause before the retry still reads as saving')
+  const [[retryId, retry]] = [...timers]
+  assert.equal(retry.ms, 800)
+  timers.delete(retryId)
+  retry.fn()
+  await saving
+  assert.equal(writes, 2, 'one automatic retry')
   assert.equal(card.store.getSnapshot().notice.kind, 'saveFailed')
   assert.equal(card.store.getSnapshot().fields.exchangeRate.text, '7.3')
   assert.equal(timers.size, 0, 'failed saves do not retry forever')
@@ -161,7 +171,33 @@ test('invalid or read-only settings are never submitted; failures retain edits a
   scope.writable = false
   face.edit('sound', 'off')
   assert.equal(await card.flush(), false)
-  assert.equal(writes, 2)
+  assert.equal(writes, 3)
+  card.dispose()
+})
+
+test('a save refused right after the previous one (stale revision) succeeds on its automatic retry', async () => {
+  const { Settings, timers } = controllers()
+  // DSH refuses a write whose revision is stale until the scope catches up.
+  let caughtUp = true
+  const writes = []
+  const scope = { value: {}, base: {}, mutate: async patch => { writes.push(patch); const ok = caughtUp; caughtUp = false; return ok } }
+  const card = new Settings(scope)
+  const face = card.inject()
+  face.edit('notify', 'off')
+  assert.equal(await card.flush(), true)
+  face.edit('tray', 'off')
+  const second = card.flush()
+  await microtasks()
+  assert.equal(writes.length, 2)
+  assert.equal(card.store.getSnapshot().notice, null, 'no failure shown while the retry is pending')
+  caughtUp = true
+  const [[retryId, retry]] = [...timers]
+  timers.delete(retryId)
+  retry.fn()
+  assert.equal(await second, true)
+  assert.equal(writes.length, 3)
+  assert.deepEqual(scope.value, { notify: false, tray: false })
+  assert.equal(card.store.getSnapshot().notice.kind, 'saved')
   card.dispose()
 })
 
@@ -291,5 +327,18 @@ test('a legacy master mute becomes per-event choices when a type is enabled', as
   assert.equal(value.channel, 'system')
   assert.equal(value.notifyCompleted, true)
   for (const key of ['notifyChoice', 'notifyInput', 'notifyApproval', 'notifyFailed']) assert.equal(value[key], false)
+  card.dispose()
+})
+
+test('the old master mute reads as the notify module off; switching the module on lifts it', async () => {
+  const { Settings } = controllers()
+  const value = { channel: 'off', notifyCompleted: true, notifyApproval: true }
+  const card = new Settings({ base: {}, value, mutate: async () => true })
+  assert.equal(card.projection().fields.notify.text, 'off')
+  card.change('notify', 'on')
+  await card.flush()
+  assert.equal(value.channel, 'system')
+  assert.equal(value.notify, true)
+  assert.equal(value.notifyCompleted, true, 'event choices kept as they were')
   card.dispose()
 })

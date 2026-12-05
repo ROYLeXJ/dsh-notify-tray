@@ -1,111 +1,75 @@
-# Whale Notify Station · User guide
+# Whale Notify Station
 
 [简体中文](README.md) | **English**
 
-Get notified when tasks finish, fail, or need your attention. On macOS / Linux, the status-bar whale also shows task progress, daily spend, and plan quota.
+Send system notifications when tasks end or need attention, and show task progress, daily spend, and plan quota in the macOS / Linux status bar.
 
 ## Get started
 
-1. Install and enable the plugin, then open **Settings → Whale Notify Station** in DSH. The whale icon in the main sidebar opens the same settings.
-2. Under notifications, choose which events should alert you and whether to play a sound.
-3. On macOS / Linux, enable the status-bar whale. macOS also offers text, a count, or just the icon beside the whale.
-4. Changes **save automatically**, about half a second after you stop editing. A **Settings saved** banner confirms success; there is no Save button.
-
-Failed saves retain your changes and offer **Retry saving**. Correct invalid input before saving. Leaving this page does not discard queued changes.
-
-The plugin detail page contains this user guide in Chinese by default, with a link to this English version. Notification, status-bar, spend, and plan settings are available under **Settings → Whale Notify Station**.
-
-Existing settings and spend records are retained after an update. If the Settings entry is missing, check that the plugin is enabled and restart DSH.
+1. In DSH, open **Plugins → Add plugin**, enter `dsh-notify-tray` to install and enable it, then restart DSH.
+2. Open **Settings → Whale Notify Station**, or click the whale icon in the main sidebar.
+3. Click the **Notifications**, **Status-bar whale**, and **Spend & plan** cards at the top of the page to switch panels, and use the switch in each card's top-right corner to turn modules on or off (**Status-bar whale** is not shown on Windows). The three modules are independent; changes save automatically and apply immediately without a restart.
 
 ## Notifications
 
-Five events are enabled by default: **completed, failed, approval needed, choice needed, and text input needed**.
+Five **Notify on** events are enabled by default: **Done, Failed, Approval, Choice, Input**. Turn on **Sound** if needed.
 
-- Notifications for the session you are currently viewing are suppressed by default. Turn off the focused-session suppression option under **Advanced** if you want them anyway.
-- Each session keeps one notification. Answering a question or resolving an approval withdraws its attention notification, subject to platform support for the system channel.
-- Tasks that finish within a few seconds of each other have their later completion notifications grouped.
-- Manually stopping a task does not notify. Subagents do not notify separately.
-
-All platforms use native system notifications. On Windows the sender uses the plugin name and icon. Turn individual event types on or off in settings.
+- Notifications for the session you are currently viewing are muted by default; turn off **Mute focused session** in the **Notifications** panel to always notify.
+- Each session keeps one notification, and attention notices withdraw once resolved (subject to platform support). Tasks completing within a few seconds are grouped.
+- Manually stopped tasks do not notify. Subagents do not notify separately.
 
 ## Status-bar whale
 
 ![Whale states](assets/preview.svg)
 
-| Appearance | Meaning |
+| State | Meaning |
 |---|---|
 | Resting | Idle |
 | Bubbles | Tasks running |
-| `!` | Waiting for approval, a choice, or text |
-| `×` | A recent failure; held for 10 minutes by default |
+| `!` | Waiting for approval, choice, or input |
+| `×` | Recent failure, held for 10 minutes by default |
 
-Click the whale to see running tasks, pending actions, recent results, daily usage, and plan quota. Clicking a task opens its session.
+Click the status-bar whale to view running tasks, pending actions, recent results, daily spend, and plan quota; click a task to open its session. If hidden from its menu, click **Show again** in the **Status-bar whale** panel to restore it.
 
-| Platform | Features provided by this plugin |
+| Platform | Supported features |
 |---|---|
-| macOS | System notifications, menu-bar whale, progress text, and optional spend beside it |
-| Linux (UOS / Deepin / Kylin / KDE and others) | System notifications and a system-tray whale with state colors |
-| Windows | System notifications; this plugin does not provide a Windows tray icon or tray settings |
+| macOS | System notifications, menu-bar whale, plus **Beside icon** (Text / Count / None) and **Show daily spend beside icon** (shown when **Spend & plan** is on) in the **Status-bar whale** panel |
+| Linux (UOS / Deepin / Kylin / KDE, etc.) | System notifications and a system-tray whale |
+| Windows | System notifications only; no status-bar icon or tray settings |
 
-If you hide the whale from its menu, use **Show the status-bar icon again** in the whale settings page. No restart is needed. GNOME generally needs an AppIndicator extension to display the tray icon.
+- GNOME generally requires an AppIndicator extension to display the tray icon.
+- On Linux desktops using an abstract D-Bus session socket with Node 20 (libuv below 1.48), the system package `xdg-dbus-proxy` is required.
 
-On Linux desktops with an abstract D-Bus session socket, older Node runtimes (libuv before 1.48, including the official Node 20 builds) use the system package `xdg-dbus-proxy`. Filesystem sockets and newer runtimes connect directly.
+## Spend & plan
 
-## Spend and plans
+In the **Spend & plan** panel, view **Today's spend**, the active model and API unit prices, and **Remaining quota** for your selected plan.
 
-The spend and plan section shows daily spend, the current model, and its API prices.
-
-- **Spend:** Auto prefers DeepSeek account balance changes, using estimates while billing catches up. Other providers use token usage and unit prices. These figures are estimates; the provider's bill is authoritative.
-- **Prices:** Your prices take priority, followed by DSH's model catalog, built-in prices, or the bundled models.dev snapshot. Custom prices and the exchange rate are under **Advanced**.
-- **Plans:** Choosing a provider and plan fills preset values. Expand the plan details to edit the name, price, period, balance, and quota.
-- **Automatic quota:** Enter the credential reference name saved in DSH's Models page, or an environment-variable name, under **API key reference**. Clicking **Refresh** saves pending settings before querying quota. Enter the reference name, not the secret itself. Providers without a quota endpoint allow manual values or blank fields. Switching providers selects the new provider’s quota endpoint and key reference. If you use a custom key name, enter it again for the new provider.
-- **Query failures:** The page shows the reason and credential sources tried. Check the reference name, permissions, and selected provider before refreshing.
-
-Plan presets and price snapshots may lag behind provider changes and can be overridden. A subscription's price and API token spend are shown separately.
+- **Spend:** DeepSeek prefers account balance changes by default and estimates while billing catches up; other providers estimate from token usage and unit prices. Figures are for reference only; the provider's bill is authoritative.
+- **Prices:** Resolved in order from custom prices, DSH's model catalog, built-in prices, and the bundled models.dev snapshot. Custom prices, **Currency**, and **USD rate** are under **Advanced**.
+- **Plan & quota:** Selecting a provider and plan under **Current plan** fills preset values; expand **Plan details** to edit individual fields. For automatic quota queries, enter the key name saved in DSH's Models page or an environment variable name in **API key name** (the reference name, not the secret itself), then click **Refresh**.
 
 ## Troubleshooting
 
 **No notifications?**
-
-Confirm that the event type is enabled and the **Settings saved** banner appeared. Check system notification permissions for DeepSeek Harness and Do Not Disturb. In a browser, allow site notifications. The session you are viewing is suppressed by default.
+Confirm **Notifications** and the relevant **Notify on** events are enabled, and check OS notification permissions and Do Not Disturb. In a browser, allow site notifications. The focused session is muted by default.
 
 **Clicking a notification does not open its session?**
-
-On Windows, click a notification to open its session. The macOS system fallback using `osascript` cannot target a session; installing [terminal-notifier](https://github.com/julienXX/terminal-notifier) enables targeting and withdrawal. Windows system fallback notifications are subject to foreground-window restrictions; minimized windows can be restored.
-
-**Why are there no whale icon settings on Windows?**
-
-This plugin implements only notifications on Windows. Status-bar features are for macOS / Linux. The **Settings → Whale Notify Station** entry appears on all three platforms.
+The macOS `osascript` fallback does not support session targeting or withdrawal; install [terminal-notifier](https://github.com/julienXX/terminal-notifier) to enable both. Windows supports click-to-open, subject to OS foreground-window restrictions.
 
 **Spend or quota looks wrong?**
-
-Check the current model's price source, display currency, exchange rate, and any manual remaining quota overriding automatic results. Automatic queries require a supported provider endpoint and a key with suitable permissions.
+Check **Price source**, **Currency**, and **USD rate** under **Advanced** in the **Spend & plan** panel, and whether a manual **Remaining** value under **Plan details** is overriding automatic queries.
 
 **Where are records stored?**
-
-The spend ledger is at `~/.dsh/storages/dsh-notify-tray/ledger.json` by default and retains 31 days. A configured `DSH_HOME` replaces that directory. DSH manages settings in the current profile.
+The spend ledger defaults to `~/.dsh/storages/dsh-notify-tray/ledger.json` and retains 31 days (`DSH_HOME` overrides the base directory). Settings are managed by the active DSH profile.
 
 ## Install and update
 
-In DSH, open **Plugins → Add plugin** and enter `dsh-notify-tray`. To select a published version, enter `dsh-notify-tray@version`; check [npm](https://www.npmjs.com/package/dsh-notify-tray) for available releases.
-
-### Online updates
-
-The **Updates** card at the bottom of the whale settings page:
-
-- Checks when you open the page, or when you click **Check for updates**.
-- When a compatible stable release is available, **Update in Plugins** saves pending settings and opens Whale Notify Station in DSH’s built-in plugin manager.
-- Under **Versions**, select the release and confirm. DSH shows progress, the result, and any restart prompt there. The whale’s sidebar entry can disappear while DSH replaces the old version. Wait for completion before restarting.
-- Explains why local-directory and Git installations cannot use this update path. Once a release is published to npm, switch to an npm installation through plugin management to enable online updates.
-
-If the settings page in 0.1.8 or 0.1.9 says that plugin update access or APIs are unavailable, open **Plugins → Whale Notify Station → Versions** in DSH. Expand the version list and select the release to install. Restart DSH when prompted.
-
-To develop or try unpublished code, install a local checkout:
+- **Install:** Open **Plugins → Add plugin** in DSH and enter `dsh-notify-tray`. For a specific release, enter `dsh-notify-tray@version`; see [npm](https://www.npmjs.com/package/dsh-notify-tray) for published versions.
+- **Online updates:** The **Version** row at the bottom of settings checks automatically on open, or click **Check for updates**. When a compatible stable release is available, click **Update** to save settings and open the plugin detail page in DSH; expand **Versions** there, select the target release, and restart DSH when prompted. Non-npm installs (local directory, Git) do not support online updates.
+- **Local development:**
 
 ```sh
 dsh plugin --profile desktop add /absolute/path/to/dsh-notify-tray
 ```
 
-Web users should replace `desktop` with `web`. Restart the corresponding DSH instance after installation.
-
-Report problems on [GitHub Issues](https://github.com/ROYLeXJ/dsh-notify-tray/issues), including DSH and plugin versions, the operating system, and reproduction steps.
+Web users should replace `desktop` with `web` and restart the corresponding DSH instance. Report issues on [GitHub Issues](https://github.com/ROYLeXJ/dsh-notify-tray/issues) with DSH and plugin versions, OS, and reproduction steps.

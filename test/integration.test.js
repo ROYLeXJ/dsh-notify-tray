@@ -9,12 +9,18 @@ import vm from 'node:vm'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-notify-tray-'))
 
+/** A cordis-like context whose web server records routes by path; set `ctx.rejection` to refuse requests. */
 function fakeCtx() {
   const handlers = {}
-  const services = {}
+  const routes = {}
+  const services = {
+    webServer: { register: route => { routes[route.path] = route; return () => {} } },
+    connection: { requestRejection: () => ctx.rejection },
+  }
   const ctx = {
     handlers,
     services,
+    routes,
     on: (name, fn) => { (handlers[name] ??= []).push(fn) },
     emit: (name, ...args) => (handlers[name] ?? []).forEach(fn => fn(...args)),
     effect: (fn) => { const dispose = fn(); (ctx.disposers ??= []).push(dispose) },
@@ -27,12 +33,18 @@ function fakeCtx() {
 
 const vol = value => ({ get: () => value })
 
+/** Call a route handler and capture the response it writes (every GET handler answers synchronously). */
+function request(route, url, method = 'GET') {
+  const res = { headers: {}, setHeader(name, value) { this.headers[name] = value }, end(body) { this.body = body } }
+  route.handler({ method, url }, res)
+  return res
+}
+const getJson = (route, url) => JSON.parse(request(route, url).body)
+
 test('session events update state without emitting browser notifications', async () => {
   const { apply } = await import('../lib/index.js')
   const ctx = fakeCtx()
-  const routes = {}
-  ctx.services.webServer = { register: r => { routes[r.path] = r; return () => {} } }
-  ctx.services.connection = { requestRejection: () => undefined }
+  const { routes } = ctx
   apply(ctx, {
     notifyCompleted: vol(true), notifyFailed: vol(true), notifyApproval: vol(true), notifyChoice: vol(true), notifyInput: vol(false),
     channel: vol('off'), suppressWhenFocused: vol(true), sound: vol(false), tray: vol(false),
@@ -45,10 +57,7 @@ test('session events update state without emitting browser notifications', async
   assert.ok(routes['/notify-tray/refresh'])
   assert.ok(routes['/notify-tray/tray'], 'the settings page can bring a hidden tray icon back')
 
-  const call = (url) => new Promise(resolve => {
-    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v }, end(body) { resolve({ status: this.statusCode, body: JSON.parse(body) }) } }
-    route.handler({ method: 'GET', url }, res)
-  })
+  const call = url => ({ body: getJson(route, url) })
 
   // Load the hand-written client module in a sandbox with browser stubs.
   const shown = []
@@ -120,10 +129,7 @@ test('session events update state without emitting browser notifications', async
   assert.equal(priced.body.pricing.effective.input, 70)
 
   // The catalog route serves the plan presets the page's pickers are built from.
-  const catalog = await new Promise(resolve => {
-    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v }, end(body) { resolve(JSON.parse(body)) } }
-    routes['/notify-tray/catalog'].handler({ method: 'GET', url: '/notify-tray/catalog' }, res)
-  })
+  const catalog = getJson(routes['/notify-tray/catalog'], '/notify-tray/catalog')
   assert.ok(catalog.providers.some(p => p.id === 'kimi' && p.plans.some(x => x.id === 'cn-pro')))
 })
 
@@ -144,21 +150,15 @@ test('Windows foreground polls deliver only explicit clicks from the correct pro
 test('lite polls skip the money snapshot; the settings page gets `unchanged` for a rev it holds; answered questions are taken back', async () => {
   const { apply } = await import('../lib/index.js')
   const ctx = fakeCtx()
-  const routes = {}
-  ctx.services.webServer = { register: r => { routes[r.path] = r; return () => {} } }
-  ctx.services.connection = { requestRejection: () => undefined }
   apply(ctx, {
     notifyCompleted: vol(true), notifyFailed: vol(true), notifyApproval: vol(true), notifyChoice: vol(true), notifyInput: vol(true),
     channel: vol('off'), suppressWhenFocused: vol(false), sound: vol(false), tray: vol(false),
     spendSource: vol('auto'), currency: vol('CNY'), balancePollMinutes: vol(5), prices: vol({}), errorHoldMinutes: vol(10),
     priceSource: vol('auto'), planProvider: vol('none'), planAutoQuota: vol(false), quotaPollMinutes: vol(10),
   })
-  const call = url => new Promise(resolve => {
-    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v }, end(body) { resolve(JSON.parse(body)) } }
-    routes['/notify-tray/state'].handler({ method: 'GET', url }, res)
-  })
+  const call = url => getJson(ctx.routes['/notify-tray/state'], url)
   const lite = await call('/notify-tray/state?lite=1&after=-1')
-  assert.deepEqual(Object.keys(lite).sort(), ['boot', 'events', 'focus', 'seq', 'suppressWhenFocused', 'titles'])
+  assert.deepEqual(Object.keys(lite).sort(), ['boot', 'events', 'focus', 'seq'])
   const full = await call('/notify-tray/state?after=-2')
   assert.ok(full.rev && full.usage && full.summary)
   const again = await call(`/notify-tray/state?after=-2&rev=${full.rev}`)
@@ -173,23 +173,15 @@ test('lite polls skip the money snapshot; the settings page gets `unchanged` for
   assert.deepEqual(events, [], 'native events never replay in browser clients')
 })
 
-
 test('a settings snapshot leaves queued tray clicks for the next notification poll', async () => {
   const { createHost } = await import('../lib/host/context.js')
   const { setupRoutes } = await import('../lib/host/routes.js')
   const ctx = fakeCtx()
-  const routes = {}
-  ctx.services.webServer = { register: route => { routes[route.path] = route } }
-  ctx.services.connection = { requestRejection: () => undefined }
   const host = createHost(ctx, {})
   host.notices = { seq: 0 }
   host.trayStatus = () => ({})
   setupRoutes(ctx, host)
-  const read = query => {
-    const res = { setHeader() {}, end(body) { this.body = JSON.parse(body) } }
-    routes['/notify-tray/state'].handler({ method: 'GET', url: '/notify-tray/state?' + query }, res)
-    return res.body
-  }
+  const read = query => getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?' + query)
   host.focusQueue.push('S1', 'S2')
   const settings = read('after=-2')
   assert.deepEqual(settings.focus, [])
@@ -201,23 +193,15 @@ test('a settings snapshot leaves queued tray clicks for the next notification po
 test('settings mascot serves the upper-body peeking sprite through the guarded host route', async () => {
   const { setupRoutes } = await import('../lib/host/routes.js')
   const ctx = fakeCtx()
-  const routes = {}
-  let rejection
-  ctx.services.webServer = { register: route => { routes[route.path] = route; return () => {} } }
-  ctx.services.connection = { requestRejection: () => rejection }
   setupRoutes(ctx, { cfg: {}, tracker: {} })
-  const request = method => {
-    const response = { headers: {}, setHeader(name, value) { this.headers[name] = value }, end(body) { this.body = body } }
-    routes['/notify-tray/mascot'].handler({ method, url: '/notify-tray/mascot' }, response)
-    return response
-  }
-  const image = request('GET')
+  const mascot = method => request(ctx.routes['/notify-tray/mascot'], '/notify-tray/mascot', method)
+  const image = mascot('GET')
   assert.equal(image.statusCode, 200)
   assert.equal(image.headers['content-type'], 'image/png')
   assert.deepEqual(image.body, readFileSync(new URL('../assets/mascot-peeking.png', import.meta.url)))
-  assert.equal(request('POST').statusCode, 405)
-  rejection = 403
-  const denied = request('GET')
+  assert.equal(mascot('POST').statusCode, 405)
+  ctx.rejection = 403
+  const denied = mascot('GET')
   assert.equal(denied.statusCode, 403)
   assert.equal(denied.body, undefined)
 })
@@ -244,4 +228,54 @@ test('legacy channels use native delivery, respect focus and withdraw in order',
     assert.deepEqual(delivered, channel === 'off' ? [] : [['show','one'], ['withdraw','one']], channel)
     for (const dispose of ctx.disposers || []) dispose?.()
   }
+})
+
+test('the notify module off sends nothing new and takes back what is still shown', async () => {
+  const { setupNotifications } = await import('../lib/host/notify.js')
+  const { createHost } = await import('../lib/host/context.js')
+  const ctx = fakeCtx()
+  const settings = { channel: 'system', notifyApproval: true, suppressWhenFocused: false, notify: true }
+  const host = createHost(ctx, settings)
+  const delivered = []
+  setupNotifications(ctx, host, {
+    send: async n => { delivered.push(['show', n.sessionId]); return true },
+    withdraw: async key => { delivered.push(['withdraw', key]); return true },
+  })
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  host.tracker.sessionEvent({ id: 'one' }, { type: 'approval/asked', data: { id: 'a' } })
+  await settle()
+  assert.deepEqual(delivered, [['show', 'one']])
+
+  settings.notify = false
+  host.emitModules(host.modules(), { ...host.modules(), notify: true })
+  await settle()
+  assert.deepEqual(delivered, [['show', 'one'], ['withdraw', 'one']])
+  host.tracker.sessionEvent({ id: 'two' }, { type: 'approval/asked', data: { id: 'b' } })
+  await settle()
+  assert.equal(delivered.length, 2, 'nothing new while off')
+
+  settings.notify = true
+  host.tracker.sessionEvent({ id: 'three' }, { type: 'approval/asked', data: { id: 'c' } })
+  await settle()
+  assert.deepEqual(delivered.at(-1), ['show', 'three'])
+  for (const dispose of ctx.disposers || []) dispose?.()
+})
+
+test('the spend module off files no usage and sends no money to the settings page', async () => {
+  const { apply } = await import('../lib/index.js')
+  const ctx = fakeCtx()
+  apply(ctx, {
+    notify: vol(true), spend: vol(false), tray: vol(false), channel: vol('system'),
+    spendSource: vol('auto'), currency: vol('CNY'), balancePollMinutes: vol(5), prices: vol({}), errorHoldMinutes: vol(10),
+    priceSource: vol('auto'), planProvider: vol('kimi'), planId: vol('cn-pro'), planAutoQuota: vol(false), quotaPollMinutes: vol(10),
+  })
+  const session = { id: 'M1', header: { cwd: '/w/demo' } }
+  ctx.emit('session/event', session, { type: 'request/header', data: { header: { config: { provider: 'anthropic', model: 'claude-fable-5-1' } }, reason: 'initial' } })
+  ctx.emit('session/event', session, { type: 'assistant/message', data: { turn: 1, step: 0, usage: { inputTokens: 1000, outputTokens: 0 } } })
+  ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  const state = getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?after=-2')
+  assert.deepEqual(state.modules, { notify: true, tray: false, spend: false })
+  assert.deepEqual([state.usage, state.spend, state.pricing, state.plan], [null, null, null, null])
+  assert.equal(state.summary.today.completed, 1, 'tasks are still tracked')
+  for (const dispose of ctx.disposers || []) dispose?.()
 })

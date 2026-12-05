@@ -15,6 +15,16 @@ async function tempDir(t) {
 const now = () => new Date(2026, 10, 28, 12).getTime()
 const wallet = balance => [{ currency: 'CNY', balance }]
 const nextTurn = () => new Promise(resolve => setImmediate(resolve))
+/** The module switches a hand-built host needs; `state.spend` flips the spend module. */
+function modulesFor(state = { spend: true }) {
+  const listeners = new Set()
+  return {
+    state,
+    modules: () => ({ notify: true, tray: false, spend: state.spend }),
+    onModules: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+    flip(spend) { const before = { notify: true, tray: false, spend: state.spend }; state.spend = spend; for (const fn of listeners) fn({ ...before, spend }, before) },
+  }
+}
 
 test('startup usage and balance readings apply on top of the saved ledger', async t => {
   const file = join(await tempDir(t), 'ledger.json')
@@ -63,6 +73,7 @@ test('quota refreshes share matching requests and discard a late reading after a
   t.mock.method(globalThis, 'fetch', url => new Promise(resolve => requests.push({ url, resolve })))
   const cfg = { planAutoQuota: true, planApiKeyEnv: 'FIRST' }
   const host = {
+    ...modulesFor(),
     cfg, debug() {}, refresh() {},
     quotaSpec: () => ({ kind: 'generic', url: 'https://quota.example/' + cfg.planApiKeyEnv }),
     quotaSignature: () => cfg.planApiKeyEnv,
@@ -89,7 +100,7 @@ test('balance polling serializes periodic and idle refreshes and ignores respons
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const requests = []
   const ledger = new Ledger({ now })
-  const host = { cfg: { balancePollMinutes: 1 }, ledger, account: {}, logger: {} }
+  const host = { ...modulesFor(), cfg: { balancePollMinutes: 1 }, ledger, account: {}, logger: {} }
   let status
   let dispose
   const ctx = {
@@ -119,4 +130,44 @@ test('balance polling serializes periodic and idle refreshes and ignores respons
   t.mock.timers.tick(60_000)
   assert.equal(requests.length, 3)
   assert.equal(ledger.summary({}, 'CNY').balance, 90)
+})
+
+test('the spend module off polls no balance or quota; switched back on it reads both at once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const fetched = []
+  t.mock.method(globalThis, 'fetch', async url => { fetched.push(url); return new Response('{"remaining":5}') })
+  const requests = []
+  const ledger = new Ledger({ now })
+  const switches = modulesFor({ spend: false })
+  const cfg = { balancePollMinutes: 1, quotaPollMinutes: 10, planAutoQuota: true, planApiKeyEnv: 'KEY' }
+  const host = {
+    ...switches, cfg, ledger, account: {}, logger: {}, debug() {}, refresh() {},
+    quota: { ok: true, signature: 'KEY' },
+    quotaSpec: () => ({ kind: 'generic', url: 'https://quota.example/' }),
+    quotaSignature: () => cfg.planApiKeyEnv,
+  }
+  let status
+  const ctx = {
+    deepseekAccount: { getBalance: () => new Promise(resolve => requests.push(resolve)) },
+    inject: (_, fn) => fn(ctx),
+    effect: (fn, label) => { if (label === 'notify-tray: balance poll' || label === 'notify-tray: quota poll') fn() },
+    get: () => ({ resolve: () => ({ value: 'test-key' }) }),
+    on: (_, fn) => { status = fn },
+  }
+  setupSpend(ctx, host)
+  status({ status: 'idle' })
+  t.mock.timers.tick(5000)
+  t.mock.timers.tick(60_000)
+  await nextTurn()
+  assert.equal(requests.length, 0, 'no balance request while off')
+  assert.deepEqual(fetched, [], 'no quota request while off')
+  assert.equal(host.quota, undefined, 'a reading from before is forgotten')
+  assert.equal(await host.pollQuota(true), undefined, 'not even a manual refresh')
+
+  switches.flip(true)
+  assert.equal(requests.length, 1, 'balance read as soon as the module is back')
+  t.mock.timers.tick(15_000)
+  await nextTurn()
+  await nextTurn()
+  assert.deepEqual(fetched, ['https://quota.example/'], 'quota read on the next tick')
 })
