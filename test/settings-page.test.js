@@ -340,6 +340,80 @@ test('modules: one on shows only its own tab; none on leaves just the tiles', as
   assert.ok(v.texts.includes(JSON.stringify(v.zh.moduleOff)), 'each tab says its module is off')
 })
 
+/** Mount a macOS page whose browser storage holds `stored`; returns the page and what it saved. */
+async function layoutPage(stored, values = {}) {
+  const saved = []
+  const client = loadClient({
+    localStorage: { getItem: () => stored, setItem: (key, value) => saved.push([key, value]) },
+    fetch: url => Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith('notify-tray/catalog') ? { providers: [] } : { platform: 'darwin', boot: 'b', seq: 0, focus: [], events: [] }) }),
+  })
+  const { ctx, dictionaries, entry } = readyCtx({ tray: true, sound: true, channel: 'auto', titleStyle: 'text', spendSource: 'auto', currency: 'CNY', errorHoldMinutes: 10, planProvider: 'none', ...values })
+  client.apply(ctx)
+  await client.__settingsLive.loadState()
+  const { options, Component } = entry('settings.section')
+  const face = options.inject()
+  const zh = dictionaries[options.locale].zh
+  const props = pageProps(face, { t: key => zh[key] ?? `?${key}` })
+  return { client, zh, saved, face, nodes: () => collect(render(Component(props))) }
+}
+
+test('layout: the arrangement switch at the top right picks tiles or one combined page, and is remembered', async () => {
+  const page = await layoutPage(null)
+  const { zh, client } = page
+  let nodes = page.nodes()
+  const head = nodes.find(n => n.type === 'header')
+  const buttons = collect(head).filter(n => n.props.className === 'dnt-layout-btn')
+  assert.deepEqual(buttons.map(n => n.props['aria-label']), [zh.layout_combined, zh.layout_modules], 'two choices, in the header')
+  assert.deepEqual(buttons.map(n => n.props['aria-pressed']), [false, true], 'module tiles by default')
+  assert.ok(nodes.some(n => n.props.role === 'tablist'))
+
+  buttons[0].props.onClick()
+  assert.equal(client.__settingsLive.open.layout, 'combined')
+  assert.deepEqual(page.saved, [['dsh-notify-tray.settings.layout', 'combined']], 'kept in this browser, not in DSH settings')
+  assert.equal(page.face.hooks.notifyTray.getSnapshot().dirty, false, 'switching layout saves no setting')
+
+  // Combined: no tiles, every module under its own switch, all rows on one page.
+  nodes = page.nodes()
+  assert.ok(!nodes.some(n => n.props.role === 'tablist' || n.props.role === 'tab'))
+  const sections = nodes.filter(n => n.props.className === 'dnt-group dnt-module')
+  assert.equal(sections.length, 3)
+  const labels = nodes.filter(n => n.type === 'Switch' || n.type === 'SegmentedControl' || n.type === 'SettingsValueField').map(n => n.props.label)
+  for (const key of ['notify', 'tray', 'spend', 'sound', 'suppressWhenFocused', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes']) assert.ok(labels.includes(zh[key]), `${key} shown`)
+  assert.equal(nodes.filter(n => n.type === 'Checkbox').length, 5)
+  assert.equal(nodes.filter(n => n.type === 'select').length, 1, 'plan picker on the same page')
+  assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
+
+  // A module's switch heads its section; off, only the heading stays.
+  const traySwitch = nodes.find(n => n.type === 'Switch' && n.props.label === zh.tray)
+  traySwitch.props.onChange(false)
+  nodes = page.nodes()
+  const after = nodes.filter(n => n.type === 'Switch' || n.type === 'SegmentedControl' || n.type === 'SettingsValueField').map(n => n.props.label)
+  assert.ok(after.includes(zh.tray), 'the switch stays to turn it back on')
+  assert.ok(!after.includes(zh.titleStyle) && !after.includes(zh.errorHoldMinutes), 'whale rows hidden')
+  assert.ok(after.includes(zh.sound), 'other modules untouched')
+  assert.ok(!JSON.stringify(nodes).includes(zh.moduleOff), 'no "use the card above" note without cards')
+
+  // Back to tiles.
+  collect(nodes.find(n => n.type === 'header')).find(n => n.props['aria-label'] === zh.layout_modules).props.onClick()
+  assert.equal(client.__settingsLive.open.layout, 'modules')
+  assert.ok(page.nodes().some(n => n.props.role === 'tablist'))
+})
+
+test('layout: a stored choice is used on load; anything else falls back to tiles', async () => {
+  assert.equal((await layoutPage('combined')).client.__settingsLive.open.layout, 'combined')
+  assert.equal((await layoutPage('modules')).client.__settingsLive.open.layout, 'modules')
+  assert.equal((await layoutPage('grid')).client.__settingsLive.open.layout, 'modules')
+  const broken = loadClient({ localStorage: { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } } })
+  const { ctx, entry } = readyCtx({ planProvider: 'none' })
+  broken.apply(ctx)
+  assert.equal(broken.__settingsLive.open.layout, 'modules', 'blocked storage still renders')
+  const { options, Component } = entry('settings.section')
+  const face = options.inject()
+  const nodes = collect(render(Component(pageProps(face, { t: key => key }))))
+  nodes.find(n => n.props['aria-label'] === 'layout_combined').props.onClick()
+  assert.equal(broken.__settingsLive.open.layout, 'combined', 'still switches for this session')
+})
+
 test('settings page guesses the OS from the browser until the host answers', async () => {
   assert.equal((await renderFor(undefined, 'Win32')).platform, 'win32')
   assert.equal((await renderFor(undefined, 'MacIntel')).platform, 'darwin')

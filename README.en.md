@@ -9,6 +9,7 @@ Send system notifications when tasks end or need attention, and show task progre
 1. In DSH, open **Plugins → Add plugin**, enter `dsh-notify-tray` to install and enable it, then restart DSH.
 2. Open **Settings → Whale Notify Station**, or click the whale icon in the main sidebar.
 3. Click the **Notifications**, **Status-bar whale**, and **Spend & plan** cards at the top of the page to switch panels, and use the switch in each card's top-right corner to turn modules on or off (**Status-bar whale** is not shown on Windows). The three modules are independent; changes save automatically and apply immediately without a restart.
+4. Use the layout buttons in the page's top-right corner to switch between **Show all** (all three modules on one page, each with its switch beside its heading) and **By module** (the default card layout above). The choice is remembered in the current browser.
 
 ## Notifications
 
