@@ -4,8 +4,11 @@ import { mkdtempSync, readFileSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { createHost } from '../lib/host/context.js'
+import { setupNotifications } from '../lib/host/notify.js'
+import { setupRoutes } from '../lib/host/routes.js'
+import { speak } from '../lib/voice.js'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-notify-tray-'))
 
@@ -40,6 +43,52 @@ function request(route, url, method = 'GET') {
   return res
 }
 const getJson = (route, url) => JSON.parse(request(route, url).body)
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+/** Run an actual client poll against a supplied route, with a manual clock and browser notifications. */
+async function startWindow(read, { store = new Map(), permission = 'granted' } = {}) {
+  const shown = []
+  const opened = []
+  const requests = []
+  let factory
+  let timer
+  const document = new EventTarget()
+  document.hasFocus = () => false
+  class Notification {
+    static permission = permission
+    static async requestPermission() { return (this.permission = 'granted') }
+    constructor(title, opts) {
+      this.title = title
+      this.opts = opts
+      shown.push(this)
+    }
+    close() {
+      this.closed = true
+      this.onclose?.()
+    }
+  }
+  const sandbox = {
+    window: { __ModuleLoader__: { load: module => { factory = module.factory } }, focus() {} },
+    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+    document, Notification, console,
+    fetch: async url => {
+      requests.push(new URL(url, 'http://localhost'))
+      const state = read('/' + url)
+      return { ok: true, json: async () => state }
+    },
+    setTimeout: fn => { timer = fn }, clearTimeout() {},
+  }
+  vm.runInNewContext(readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), sandbox)
+  const client = factory(() => { throw new Error('no require expected') })
+  assert.equal(client.inject.join(','), 'uiWorkspace,sessions,slots,locale,configForms')
+  client.apply({
+    uiWorkspace: { openSession: id => opened.push(id) },
+    sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
+    effect() {},
+  })
+  await flush()
+  return { shown, opened, requests, document, Notification, tick: async () => { timer(); await flush() } }
+}
 
 test('session events update state without emitting browser notifications', async () => {
   const { apply } = await import('../lib/index.js')
@@ -59,38 +108,10 @@ test('session events update state without emitting browser notifications', async
 
   const call = url => ({ body: getJson(route, url) })
 
-  // Load the hand-written client module in a sandbox with browser stubs.
-  const shown = []
-  const opened = []
-  let factory
-  let timer
-  const store = new Map()
-  const sandbox = {
-    window: { __ModuleLoader__: { load: ({ factory: f }) => { factory = f } }, focus() {} },
-    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
-    document: { hasFocus: () => false },
-    Notification: class { constructor(title, opts) { this.title = title; this.opts = opts; shown.push(this) } close() {} static permission = 'granted' },
-    fetch: async (url) => { const { body } = await call(`/${url}`); return { ok: true, json: async () => body } },
-    setTimeout: fn => { timer = fn; return 1 }, clearTimeout() {}, console,
-  }
-  const flush = () => new Promise(r => setTimeout(r, 10))
-  const tick = async () => { const fn = timer; timer = undefined; fn(); await flush() }
-  sandbox.window.window = sandbox.window
-  const file = join(fileURLToPath(new URL('..', import.meta.url)), 'lib', 'client.js')
-  vm.runInNewContext(readFileSync(file, 'utf8'), sandbox)
-  const client = factory(() => { throw new Error('no require expected') })
-  assert.equal(client.inject.join(','), 'uiWorkspace,sessions,slots,locale,configForms')
-  const cctx = {
-    uiWorkspace: { openSession: id => opened.push(id) },
-    sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
-    effect() {},
-  }
-
   const first = await call('/notify-tray/state?after=-1')
   assert.deepEqual({ enabled: first.body.tray.enabled, hidden: first.body.tray.hidden, shown: first.body.tray.shown }, { enabled: false, hidden: false, shown: false })
 
-  client.apply(cctx)
-  await flush() // first poll: learns the cursor only
+  const { shown, opened, tick } = await startWindow(url => getJson(route, url))
   assert.equal(shown.length, 0)
 
   const session = { id: 'S1', header: { cwd: '/w/demo' } }
@@ -101,7 +122,7 @@ test('session events update state without emitting browser notifications', async
   ctx.emit('session/event', session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'error', error: { message: '网络错误' } } } })
 
   await tick()
-  assert.equal(shown.length, 0, 'only the host may show notifications')
+  assert.equal(shown.length, 0, 'the legacy master mute also silences windows')
   await tick()
   assert.deepEqual(opened, [], 'ordinary polling cannot switch sessions')
 
@@ -133,6 +154,149 @@ test('session events update state without emitting browser notifications', async
   assert.ok(catalog.providers.some(p => p.id === 'kimi' && p.plans.some(x => x.id === 'cn-pro')))
 })
 
+function notificationHost(t, platform) {
+  const ctx = fakeCtx()
+  const settings = { channel: 'system', notifyApproval: true, suppressWhenFocused: true, sound: false }
+  const host = createHost(ctx, settings, { platform })
+  const native = []
+  setupNotifications(ctx, host, {
+    send: async notice => { native.push(['show', notice.key]); return true },
+    withdraw: async key => { native.push(['withdraw', key]); return true },
+  })
+  setupRoutes(ctx, host)
+  t.after(() => { for (const dispose of ctx.disposers) dispose?.() })
+  const read = url => getJson(ctx.routes['/notify-tray/state'], url)
+  const poll = query => read('/notify-tray/state?lite=1&' + query)
+  const approval = (id, action = 'asked') => host.tracker.sessionEvent({ id }, {
+    type: 'approval/' + action, data: { id: 'a', reason: '确认操作' },
+  })
+  return { host, settings, native, read, poll, approval }
+}
+
+test('macOS delivers formatted shows and withdrawals by cursor to the listening windows', async t => {
+  const { host, native, read, poll, approval } = notificationHost(t, 'darwin')
+  const store = new Map()
+  const first = await startWindow(read, { store, permission: 'default' })
+  const second = await startWindow(read, { store })
+  assert.equal(first.Notification.permission, 'default')
+  first.document.dispatchEvent(new Event('click'))
+  assert.equal(first.Notification.permission, 'granted')
+  await first.tick()
+  const query = first.requests.at(-1).searchParams
+  assert.ok(query.get('window'))
+  assert.equal(query.get('after'), '0')
+
+  approval('A')
+  const state = poll('after=0')
+  assert.equal(state.events.length, 1)
+  const [event] = state.events
+  assert.equal(event.kind, 'show')
+  assert.deepEqual(event.display, speak(event))
+  assert.deepEqual(poll('after=' + state.seq).events, [])
+  await first.tick()
+  await second.tick()
+  assert.equal(first.shown.length, 1)
+  assert.equal(second.shown.length, 0, 'the second tab cannot show the same event')
+  assert.equal(first.shown[0].title, event.display.title)
+  assert.equal(first.shown[0].opts.body, event.display.body)
+  assert.equal(first.shown[0].opts.silent, true)
+  assert.deepEqual(first.opened, [])
+
+  approval('A')
+  await first.tick()
+  assert.equal(first.shown.length, 2)
+  assert.equal(first.shown[0].closed, true)
+  assert.equal(first.shown[1].opts.tag, first.shown[0].opts.tag)
+  const cursor = host.notices.seq
+  approval('A', 'decided')
+  const [withdraw] = poll('after=' + cursor).events
+  assert.deepEqual(withdraw, { seq: cursor + 1, at: withdraw.at, kind: 'withdraw', key: 'A', sessionId: 'A' })
+  await first.tick()
+  assert.equal(first.shown[1].closed, true)
+  assert.deepEqual(native, [], 'the host neither sends nor withdraws these notifications')
+
+  approval('B')
+  await first.tick()
+  first.shown.at(-1).onclick()
+  assert.deepEqual(first.opened, ['B'])
+  assert.ok(first.requests.every(url => url.pathname === '/notify-tray/state'))
+  host.boot = 'restarted'
+  approval('C')
+  await first.tick()
+  assert.equal(first.shown.length, 3, 'a new boot adopts the cursor without replay')
+  await first.tick()
+  assert.equal(first.requests.at(-1).searchParams.get('after'), String(host.notices.seq))
+})
+
+test('macOS stays silent with no window or no permission and a newly opened window skips history', async t => {
+  const { native, read, approval } = notificationHost(t, 'darwin')
+  approval('before')
+  approval('before', 'decided')
+  await flush()
+  assert.deepEqual(native, [])
+
+  const denied = await startWindow(read, { permission: 'denied' })
+  approval('during')
+  await denied.tick()
+  assert.deepEqual(denied.shown, [])
+  const granted = await startWindow(read)
+  await granted.tick()
+  assert.deepEqual(granted.shown, [], 'a new window skips even an outstanding approval')
+  approval('during', 'decided')
+  await granted.tick()
+  assert.deepEqual(native, [])
+})
+
+test('macOS filters muted, disabled and focused notices and closes window alerts when the module is disabled', async t => {
+  const { host, settings, native, read, poll, approval } = notificationHost(t, 'darwin')
+  const page = await startWindow(read)
+  poll('window=main&foreground=1&view=A')
+  approval('A')
+  settings.channel = 'off'
+  approval('B')
+  settings.channel = 'system'
+  settings.notifyApproval = false
+  approval('C')
+  settings.notifyApproval = true
+  assert.deepEqual(poll('after=0').events, [])
+  approval('D')
+  const state = poll('after=0')
+  assert.deepEqual(state.events.map(n => n.key), ['D'])
+  await page.tick()
+  assert.equal(page.shown.length, 1)
+  settings.notify = false
+  host.emitModules(host.modules(), { ...host.modules(), notify: true })
+  approval('E')
+  assert.deepEqual(poll('after=' + state.seq).events.map(n => [n.kind, n.key]), [['withdraw', 'D']])
+  await page.tick()
+  assert.equal(page.shown[0].closed, true)
+  assert.deepEqual(native, [])
+})
+
+for (const platform of ['win32', 'linux']) {
+  test(platform + ' uses only native delivery while an authorized window is open', async t => {
+    const { native, read, poll, approval } = notificationHost(t, platform)
+    const page = await startWindow(read)
+    assert.equal(poll('after=0').windowNotifications, undefined)
+    approval('A')
+    approval('A', 'decided')
+    await page.tick()
+    assert.deepEqual(native, [['show', 'A'], ['withdraw', 'A']])
+    assert.deepEqual(poll('after=0').events, [])
+    assert.deepEqual(page.shown, [])
+  })
+}
+
+test('a client without the host capability ignores events and never requests permission', async () => {
+  const event = { kind: 'show', seq: 1, key: 'A', sessionId: 'A', display: { title: 'A', body: 'done' } }
+  const page = await startWindow(() => ({ boot: 'boot', seq: 1, focus: [], events: [event] }), { permission: 'default' })
+  page.document.dispatchEvent(new Event('click'))
+  assert.equal(page.Notification.permission, 'default')
+  page.Notification.permission = 'granted'
+  await page.tick()
+  assert.deepEqual(page.shown, [])
+})
+
 test('Windows foreground polls deliver only explicit clicks from the correct profile, once', async () => {
   const { issueWindowsClick, readWindowsClicks } = await import('../lib/windows-toast.js')
   const root = mkdtempSync(join(tmpdir(), 'whale-clicks-'))
@@ -158,7 +322,9 @@ test('lite polls skip the money snapshot; the settings page gets `unchanged` for
   })
   const call = url => getJson(ctx.routes['/notify-tray/state'], url)
   const lite = await call('/notify-tray/state?lite=1&after=-1')
-  assert.deepEqual(Object.keys(lite).sort(), ['boot', 'events', 'focus', 'seq'])
+  const { windowNotifications, ...base } = lite
+  assert.equal(windowNotifications, process.platform === 'darwin' ? true : undefined)
+  assert.deepEqual(Object.keys(base).sort(), ['boot', 'events', 'focus', 'seq'])
   const full = await call('/notify-tray/state?after=-2')
   assert.ok(full.rev && full.usage && full.summary)
   const again = await call(`/notify-tray/state?after=-2&rev=${full.rev}`)
@@ -174,8 +340,6 @@ test('lite polls skip the money snapshot; the settings page gets `unchanged` for
 })
 
 test('a settings snapshot leaves queued tray clicks for the next notification poll', async () => {
-  const { createHost } = await import('../lib/host/context.js')
-  const { setupRoutes } = await import('../lib/host/routes.js')
   const ctx = fakeCtx()
   const host = createHost(ctx, {})
   host.notices = { seq: 0 }
@@ -191,7 +355,6 @@ test('a settings snapshot leaves queued tray clicks for the next notification po
 })
 
 test('settings mascot serves the upper-body peeking sprite through the guarded host route', async () => {
-  const { setupRoutes } = await import('../lib/host/routes.js')
   const ctx = fakeCtx()
   setupRoutes(ctx, { cfg: {}, tracker: {} })
   const mascot = method => request(ctx.routes['/notify-tray/mascot'], '/notify-tray/mascot', method)
@@ -207,11 +370,9 @@ test('settings mascot serves the upper-body peeking sprite through the guarded h
 })
 
 test('legacy channels use native delivery, respect focus and withdraw in order', async () => {
-  const { setupNotifications } = await import('../lib/host/notify.js')
-  const { createHost } = await import('../lib/host/context.js')
   for (const channel of ['auto', 'client', 'system', 'both', 'off']) {
     const ctx = fakeCtx()
-    const host = createHost(ctx, { channel, notifyApproval: true, suppressWhenFocused: true })
+    const host = createHost(ctx, { channel, notifyApproval: true, suppressWhenFocused: true }, { platform: 'linux' })
     const delivered = []
     setupNotifications(ctx, host, {
       send: async n => { delivered.push(['show', n.sessionId]); return true },
@@ -231,11 +392,9 @@ test('legacy channels use native delivery, respect focus and withdraw in order',
 })
 
 test('the notify module off sends nothing new and takes back what is still shown', async () => {
-  const { setupNotifications } = await import('../lib/host/notify.js')
-  const { createHost } = await import('../lib/host/context.js')
   const ctx = fakeCtx()
   const settings = { channel: 'system', notifyApproval: true, suppressWhenFocused: false, notify: true }
-  const host = createHost(ctx, settings)
+  const host = createHost(ctx, settings, { platform: 'win32' })
   const delivered = []
   setupNotifications(ctx, host, {
     send: async n => { delivered.push(['show', n.sessionId]); return true },

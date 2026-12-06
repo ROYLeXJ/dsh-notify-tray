@@ -1,17 +1,14 @@
-// Walk the status-bar whale and the notifications through their states so you
-// can see each one without waiting for a real task.
+// Walk the menu-bar whale through its states without waiting for a real task.
 //
 //   node scripts/demo.mjs            # a second, demo-only whale appears in the menu bar
 //   node scripts/demo.mjs --live     # drive the real whale (DSH must be idle); restored afterwards
 //   node scripts/demo.mjs --all      # also show 需要批准 / 失败
 //
-// States shown, in order: 空闲 → 工作中（冒泡）→ 需要你选择（通知）→ 等你输入（通知）→ 完成（通知）→ 空闲.
+// States shown, in order: 空闲 → 工作中（冒泡）→ 需要你选择 → 等你输入 → 完成 → 空闲.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { buildView } from '../lib/format.js'
-import { speak } from '../lib/voice.js'
-import { systemNotify } from '../lib/system.js'
 import { startTray } from '../lib/tray/index.js'
 import { iconSpec } from '../lib/whale.js'
 
@@ -86,12 +83,6 @@ if (live) {
 }
 
 const view = (kind, now = Date.now()) => buildView(tasks(kind, now), usage, cfg, now)
-let seq = 0
-const notify = async (type, body) => {
-  const said = speak({ type, seq: seq += 1, title, body })
-  say(`通知：${said.title}　${said.body}`)
-  await systemNotify({ title: said.title, body: said.body, sound: true })
-}
 
 try {
   say('① 空闲：鲸鱼安静待着，旁边没有文字；菜单第一行「空闲，等你派活」')
@@ -104,28 +95,23 @@ try {
 
   say('③ 需要你选择：鼻子前一个「!」，旁边「待处理 1」；菜单里「待选择 · 演示任务：要用哪个方案？」')
   await show(view('attention'))
-  await notify('choice', '要用哪个方案？')
   await countdown(7)
 
   say('④ 等你输入：同样是「!」，菜单里变成「待输入 · 演示任务：这个文件叫什么名字？」')
   await show(view('input'))
-  await notify('input', '这个文件叫什么名字？')
   await countdown(7)
 
-  say('⑤ 工作完成：弹出通知，鲸鱼跳一下、撒星星（绿色几秒），然后回到安静状态；菜单里「最近结束」有这条')
+  say('⑤ 工作完成：鲸鱼跳一下、撒星星（绿色几秒），然后回到安静状态；菜单里「最近结束」有这条')
   await show(view('completed'))
-  await notify('completed', '任务已完成')
   await countdown(7)
 
   if (all) {
     say('⑥ 需要批准：也是「!」；菜单里「待批准 · 演示任务：运行 rm -rf build」')
     await show(view('approval'))
-    await notify('approval', '运行 rm -rf build')
     await countdown(7)
 
     say('⑦ 刚失败：鼻子前一个「×」；菜单第一行「刚才有任务失败了」')
     await show(view('failed'))
-    await notify('failed', '429 rate limit')
     await countdown(8)
   }
 

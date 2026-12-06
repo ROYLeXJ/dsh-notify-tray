@@ -81,11 +81,10 @@ test('notices: "needs you" is taken back once the session stops waiting, a compl
   assert.deepEqual(seen.map(n => n.kind), ['show', 'show', 'withdraw', 'show'])
 })
 
-test('windows / macos: notification keys map to a short toast tag and a terminal-notifier group', async () => {
-  const { notifierGroup, toastTag } = await import('../lib/system.js')
+test('windows: notification keys map to a short toast tag', async () => {
+  const { toastTag } = await import('../lib/system.js')
   const tag = toastTag('ses_01PeGWbjqE2ovW1rnuAmEnjo')
   assert.equal(tag.length, 16, 'older Windows 10 builds cap tags at 16 characters')
   assert.equal(tag, toastTag('ses_01PeGWbjqE2ovW1rnuAmEnjo'))
   assert.notEqual(tag, toastTag('ses_other'))
-  assert.equal(notifierGroup('ses/../1'), 'dsh-notify-tray.ses..1')
 })

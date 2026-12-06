@@ -13,6 +13,8 @@ Send system notifications when tasks end or need attention, and show task progre
 
 ## Notifications
 
+On macOS, keep the DSH window or browser tab open and allow notifications. The window shows the notifications, which carry the DSH icon in the desktop app.
+
 Five **Notify on** events are enabled by default: **Done, Failed, Approval, Choice, Input**. Turn on **Sound** if needed.
 
 - Notifications for the session you are currently viewing are muted by default; turn off **Mute focused session** in the **Notifications** panel to always notify.
@@ -34,7 +36,7 @@ Click the status-bar whale to view running tasks, pending actions, recent result
 
 | Platform | Supported features |
 |---|---|
-| macOS | System notifications, menu-bar whale, plus **Beside icon** (Text / Count / None) and **Show daily spend beside icon** (shown when **Spend & plan** is on) in the **Status-bar whale** panel |
+| macOS | DSH window notifications, menu-bar whale, plus **Beside icon** (Text / Count / None) and **Show daily spend beside icon** (shown when **Spend & plan** is on) in the **Status-bar whale** panel |
 | Linux (UOS / Deepin / Kylin / KDE, etc.) | System notifications and a system-tray whale |
 | Windows | System notifications only; no status-bar icon or tray settings |
 
@@ -55,7 +57,7 @@ In the **Spend & plan** panel, view **Today's spend**, the active model and API 
 Confirm **Notifications** and the relevant **Notify on** events are enabled, and check OS notification permissions and Do Not Disturb. In a browser, allow site notifications. The focused session is muted by default.
 
 **Clicking a notification does not open its session?**
-The macOS `osascript` fallback does not support session targeting or withdrawal; install [terminal-notifier](https://github.com/julienXX/terminal-notifier) to enable both. Windows supports click-to-open, subject to OS foreground-window restrictions.
+Clicking a macOS notification opens its session in the DSH window that showed it. Windows supports click-to-open, subject to OS foreground-window restrictions.
 
 **Spend or quota looks wrong?**
 Check **Price source**, **Currency**, and **USD rate** under **Advanced** in the **Spend & plan** panel, and whether a manual **Remaining** value under **Plan details** is overriding automatic queries.
