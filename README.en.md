@@ -13,7 +13,7 @@ Send system notifications when tasks end or need attention, and show task progre
 
 ## Notifications
 
-On macOS, keep the DSH window or browser tab open and allow notifications. The window shows the notifications, which carry the DSH icon in the desktop app.
+On macOS, the DSH window shows the notifications with the DSH icon; allow notifications the first time. Closing the desktop window only hides it, so notifications still arrive and clicking one reopens the window. They stop only when DSH quits (⌘Q). With `dsh web`, keep the DSH browser tab open.
 
 Five **Notify on** events are enabled by default: **Done, Failed, Approval, Choice, Input**. Turn on **Sound** if needed.
 
