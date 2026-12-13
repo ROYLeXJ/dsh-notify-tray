@@ -69,7 +69,7 @@ function readyCtx(values) {
 }
 
 /** The props DSH's slot host hands a registered page. */
-const pageProps = (face, extra) => ({ useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), ...extra, ...face })
+const pageProps = (face, extra) => ({ useNotifyTray: select => select(face.hooks.notifyTray.getSnapshot()), useNotifyUpdate: select => select(face.hooks.notifyUpdate.getSnapshot()), useNotifyHealth: select => select(face.hooks.notifyHealth.getSnapshot()), ...extra, ...face })
 
 test('DSH Settings and the sidebar shortcut edit the same whale preferences', async () => {
   const client = loadClient()
@@ -499,4 +499,92 @@ test('settings entries follow slot availability, language and host enablement', 
   assert.equal(registrations.size, 0, 'client unload removes all entries')
   assert.equal(slotMounts.size, 0)
   assert.equal(syncSettings, undefined, 'client unload stops the host namespace watch')
+})
+
+test('a host that stops answering raises a warning over the window until it answers again', async () => {
+  let respond
+  let tick
+  let focused = false
+  const notified = []
+  class Notification {
+    static permission = 'granted'
+    constructor(title, options) { notified.push(options.body); this.close = () => {} }
+  }
+  const client = loadClient({
+    setTimeout: fn => { tick = fn }, clearTimeout() {},
+    fetch: async () => respond(), Notification, document: { hasFocus: () => focused },
+  })
+  const { ctx, entry } = readyCtx({})
+  const visited = []
+  ctx.get = name => (name === 'pluginNavigation' ? { openBundle: id => visited.push(id) } : undefined)
+  const healthy = () => ({ ok: true, status: 200, json: async () => ({ boot: 'a', seq: 0, events: [], focus: [] }) })
+  const refused = status => () => ({ ok: false, status })
+  const polls = async (answer, count) => {
+    respond = answer
+    for (let i = 0; i < count; i += 1) {
+      tick()
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+  respond = refused(400)
+  client.apply(ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  const { options, Component } = entry('shell.overlay')
+  const face = options.inject()
+  const banner = () => render(React.createElement(Component, { ...face, t: key => key, useNotifyHealth: select => select(face.hooks.notifyHealth.getSnapshot()) }))
+  const button = label => collect(banner()).find(node => node.type === 'button' && node.children.includes(label))
+
+  await polls(refused(401), 8)
+  await polls(() => { throw new Error('offline') }, 8)
+  await polls(refused(400), 3)
+  assert.equal(banner(), null, 'an expired sign-in, a stopped DSH or a short outage is not a plugin fault')
+  assert.deepEqual(notified, [])
+  await polls(refused(400), 1)
+  assert.equal(banner().props.role, 'alert')
+  const page = entry('settings.section')
+  const pageAlert = () => collect(render(React.createElement(page.Component, pageProps(page.options.inject(), { t: key => key })))).some(node => node.props?.role === 'alert' && node.children.includes('broken_host'))
+  assert.equal(pageAlert(), false, 'the banner already says it')
+
+  button('brokenUpdate').props.onClick()
+  assert.deepEqual(visited, ['dsh-notify-tray'])
+  assert.equal(banner(), null)
+  assert.equal(pageAlert(), true, 'the settings page keeps saying so after the banner is dismissed')
+  await polls(healthy, 1)
+  assert.equal(pageAlert(), false)
+
+  assert.equal(notified.length, 1, 'a fault sends one notification')
+  await polls(refused(400), 8)
+  assert.equal(banner(), null, 'the check ended with the first good answer')
+
+  focused = true
+  await polls(() => ({ ok: true, status: 200, json: async () => ({ boot: 'a', seq: 0, events: [], focus: [], faults: ['events'] }) }), 3)
+  assert.ok(collect(banner()).some(node => node.children.includes('broken_events')), 'what the host finds broken is shown too')
+  assert.equal(notified.length, 1, 'the banner is enough while DSH is in front')
+  await polls(healthy, 1)
+  assert.equal(banner(), null)
+})
+
+test('a DSH that can no longer open sessions is reported at once', () => {
+  const client = loadClient()
+  const { ctx, entry } = readyCtx({})
+  ctx.uiWorkspace = {}
+  client.apply(ctx)
+  assert.equal(entry('shell.overlay').options.inject().hooks.notifyHealth.getSnapshot().kind, 'open')
+})
+
+test('a page served in place of the route is a fault, but a DSH no newer than the verified one is never checked', async () => {
+  for (const [version, kind] of [['9.9.9', 'host'], ['0.3.0-rc.1', undefined], ['0.2.2-rc.5', undefined]]) {
+    let tick
+    const client = loadClient({
+      window: { __DSH_BOOT__: { release: { version } } }, setTimeout: fn => { tick = fn }, clearTimeout() {},
+      fetch: async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('<!doctype html>') } }),
+    })
+    const { ctx, entry } = readyCtx({})
+    client.apply(ctx)
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      tick()
+    }
+    assert.equal(entry('shell.overlay').options.inject().hooks.notifyHealth.getSnapshot().kind, kind, version)
+  }
 })

@@ -56,6 +56,9 @@ In the **Spend & plan** panel, view **Today's spend**, the active model and API 
 **No notifications?**
 Confirm **Notifications** and the relevant **Notify on** events are enabled, and check OS notification permissions and Do Not Disturb. In a browser, allow site notifications. The focused session is muted by default.
 
+**Told that "Whale Notify Station is not working properly"?**
+The plugin records the newest DSH version it was verified with. After DSH upgrades to a newer one, the plugin checks its host's answers, task states, the window connection, opening sessions and its settings page. If they work it stays silent and keeps running; it warns only when something fails, usually because DSH changed an interface. Click **Update** to open the plugin detail page, update the plugin and restart DSH. The warning disappears once everything works again.
+
 **Clicking a notification does not open its session?**
 Clicking a macOS notification opens its session in the DSH window that showed it. Windows supports click-to-open, subject to OS foreground-window restrictions.
 

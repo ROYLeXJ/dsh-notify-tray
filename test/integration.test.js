@@ -369,6 +369,24 @@ test('settings mascot serves the upper-body peeking sprite through the guarded h
   assert.equal(denied.body, undefined)
 })
 
+test('newer DSH admits requests itself: routes require sign-in and answer only an admitted peer', () => {
+  const ctx = fakeCtx()
+  ctx.services.connection = {} // `requestRejection` is gone since DSH 0.2.2-rc.3
+  setupRoutes(ctx, createHost(ctx, {}))
+  for (const route of Object.values(ctx.routes)) assert.equal(route.auth, 'required')
+  const route = ctx.routes['/notify-tray/mascot']
+  const call = (method, peer) => {
+    const res = { headers: {}, setHeader(name, value) { this.headers[name] = value }, end(body) { this.body = body } }
+    route.handler({ method, url: '/notify-tray/mascot' }, res, peer)
+    return res
+  }
+  assert.equal(call('GET', { id: 'peer' }).statusCode, 200)
+  assert.equal(call('POST', { id: 'peer' }).statusCode, 405)
+  const refused = call('GET')
+  assert.equal(refused.statusCode, 503)
+  assert.equal(refused.body, undefined)
+})
+
 test('legacy channels use native delivery, respect focus and withdraw in order', async () => {
   for (const channel of ['auto', 'client', 'system', 'both', 'off']) {
     const ctx = fakeCtx()

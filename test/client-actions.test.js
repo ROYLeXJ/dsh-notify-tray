@@ -248,6 +248,27 @@ test('the update card offers the compatible stable version and only opens the na
   assert.equal(controller.snapshot.phase, 'available')
 })
 
+test('the version check satisfies the exact argument count of both newer and older DSH', async () => {
+  const { Updates } = controllers()
+  for (const expected of [1, 0]) {
+    const remote = manager({ versions: [available] })
+    const list = remote.listBundles
+    remote.listBundles = async (...args) => {
+      if (args.length !== expected) throw new Error(`client api: pluginManager/listBundles expected ${expected} argument(s), got ${args.length}`)
+      return list()
+    }
+    const controller = new Updates(() => remote, async () => true)
+    await controller.check()
+    assert.equal(controller.snapshot.phase, 'available')
+    assert.equal(controller.snapshot.candidate, '0.1.9')
+  }
+  const broken = manager()
+  broken.listBundles = async (...args) => { throw new Error(args.length ? 'connection lost' : 'expected 1 argument(s), got 0') }
+  const controller = new Updates(() => broken, async () => true)
+  await controller.check()
+  assert.equal(controller.snapshot.error, 'connection lost')
+})
+
 test('the legacy updatable flag still permits registry checks', async () => {
   const { Updates } = controllers()
   const remote = manager({ origin: { updatable: true }, versions: [available] })
