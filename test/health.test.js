@@ -59,13 +59,20 @@ test('missing, renamed or reshaped events are a fault after two runs, and one so
 
 /** A health check with manual time; `modules.notify` follows `notify`. */
 function checking(t, { desktop = true, notify = true, task = true, version = '9.9.9' } = {}) {
-  t.mock.timers.enable({ apis: ['setInterval'] })
+  // Not t.mock.timers: on Node 20 it keeps firing an interval that cleared itself.
+  const timers = new Set()
+  t.mock.method(globalThis, 'setInterval', tick => {
+    const timer = { tick, unref() {} }
+    timers.add(timer)
+    return timer
+  })
+  t.mock.method(globalThis, 'clearInterval', timer => timers.delete(timer))
   const sent = []
   const disposers = []
   const host = { cfg: { sound: false }, debug() {}, logger: { warn() {} }, modules: () => ({ notify }), webOrigin: () => undefined }
   setupHealth({ effect: fn => disposers.push(fn()) }, host, { desktop, version, send: async n => { sent.push(n) } })
   if (task) host.events.status(agent, 'running')
-  return { host, sent, disposers, wait: seconds => { for (let i = 0; i < seconds / 10; i += 1) t.mock.timers.tick(10_000) } }
+  return { host, sent, disposers, wait: seconds => { for (let i = 0; i < seconds / 10; i += 1) for (const timer of [...timers]) timer.tick() } }
 }
 
 test('a desktop window that never connects is announced once and withdrawn when it does', t => {
@@ -97,16 +104,16 @@ test('no window alert once connected, under dsh web, after unload, or with notif
   connected.host.windowSeen()
   connected.wait(600)
   assert.equal(connected.sent.length, 0)
-  t.mock.timers.reset()
+  t.mock.restoreAll()
   const web = checking(t, { desktop: false })
   web.wait(600)
   assert.deepEqual(web.host.faults(), [])
-  t.mock.timers.reset()
+  t.mock.restoreAll()
   const unloaded = checking(t)
   for (const dispose of unloaded.disposers) dispose()
   unloaded.wait(600)
   assert.equal(unloaded.sent.length, 0)
-  t.mock.timers.reset()
+  t.mock.restoreAll()
   const muted = checking(t, { notify: false })
   muted.wait(600)
   assert.equal(muted.sent.length, 0)
@@ -127,7 +134,7 @@ test('the verified DSH version is not checked at all; an unreadable one is', t =
   wait(600)
   assert.deepEqual(host.faults(), [])
   assert.equal(sent.length, 0)
-  t.mock.timers.reset()
+  t.mock.restoreAll()
   const unknown = checking(t, { version: undefined, desktop: false, task: false })
   for (let i = 0; i < 2; i += 1) runOnce(unknown.host, false)
   assert.deepEqual(unknown.host.faults(), ['events'])
@@ -145,7 +152,7 @@ test('the check ends once enough runs were sound, and goes on while they are not
 
 test('only versions after the verified one count as newer, in both halves', () => {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  const [copy] = /var VERIFIED_DSH = [\s\S]*?\n {4}\}\n/u.exec(source)
+  const [copy] = /var VERIFIED_DSH = [\s\S]*?\n {4}\}\r?\n/u.exec(source)
   const browser = new Function(`${copy}; return { VERIFIED_DSH, newerThanVerified }`)()
   assert.equal(browser.VERIFIED_DSH, VERIFIED_DSH)
   assert.equal(VERIFIED_DSH, '0.3.0-rc.1', 'the versions below are chosen around this one')
