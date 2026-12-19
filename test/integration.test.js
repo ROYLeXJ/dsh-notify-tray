@@ -8,6 +8,7 @@ import vm from 'node:vm'
 import { createHost } from '../lib/host/context.js'
 import { setupNotifications } from '../lib/host/notify.js'
 import { setupRoutes } from '../lib/host/routes.js'
+import { setupTray } from '../lib/host/tray.js'
 import { speak } from '../lib/voice.js'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-notify-tray-'))
@@ -352,6 +353,37 @@ test('a settings snapshot leaves queued tray clicks for the next notification po
   assert.equal(read('after=-2&rev=' + settings.rev).unchanged, true)
   assert.deepEqual(read('lite=1&after=-1').focus, ['S1', 'S2'])
   assert.deepEqual(read('lite=1&after=-1').focus, [])
+})
+
+test('on Linux a notification click reuses an open DSH tab instead of opening another one', () => {
+  const ctx = fakeCtx()
+  const host = createHost(ctx, {}, { platform: 'linux' })
+  host.notices = { seq: 0 }
+  setupRoutes(ctx, host)
+  setupTray(ctx, host)
+  let opened = 0
+  host.open = () => { opened += 1 }
+  host.onAction('open:S1')
+  assert.equal(opened, 1, 'no tab has polled yet: open the web GUI')
+  assert.deepEqual(getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?lite=1&after=-1').focus, ['S1'])
+  host.onAction('open:S2')
+  assert.equal(opened, 1, 'a tab just polled: it switches to the session by itself')
+  assert.deepEqual(host.focusQueue, ['S2'])
+  for (const dispose of ctx.disposers) dispose?.()
+})
+
+test('on macOS a notification click still brings the desktop window forward', () => {
+  const ctx = fakeCtx()
+  const host = createHost(ctx, {}, { platform: 'darwin' })
+  host.notices = { seq: 0, after: () => [] }
+  setupRoutes(ctx, host)
+  setupTray(ctx, host)
+  let opened = 0
+  host.open = () => { opened += 1 }
+  getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?lite=1&after=-1')
+  host.onAction('open:S1')
+  assert.equal(opened, 1)
+  for (const dispose of ctx.disposers) dispose?.()
 })
 
 test('settings mascot serves the upper-body peeking sprite through the guarded host route', async () => {
