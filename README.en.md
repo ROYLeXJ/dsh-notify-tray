@@ -18,6 +18,7 @@ On macOS, the DSH window shows the notifications with the DSH icon; allow notifi
 Five **Notify on** events are enabled by default: **Done, Failed, Approval, Choice, Input**. Turn on **Sound** if needed.
 
 - Notifications for the session you are currently viewing are muted by default; turn off **Mute focused session** in the **Notifications** panel to always notify.
+- **Approval** also covers Computer Use requests to access apps or control your keyboard and mouse. Approve or deny them in DSH. The notification is withdrawn when you respond, cancel, or the request times out (where supported).
 - Each session keeps one notification, and attention notices withdraw once resolved (subject to platform support). Tasks completing within a few seconds are grouped.
 - Manually stopped tasks do not notify. Subagents do not notify separately.
 
@@ -57,7 +58,7 @@ In the **Spend & plan** panel, view **Today's spend**, the active model and API 
 Confirm **Notifications** and the relevant **Notify on** events are enabled, and check OS notification permissions and Do Not Disturb. In a browser, allow site notifications. The focused session is muted by default.
 
 **Told that "Whale Notify Station is not working properly"?**
-The plugin records the newest DSH version it was verified with. After DSH upgrades to a newer one, the plugin checks its host's answers, task states, the window connection, opening sessions and its settings page. If they work it stays silent and keeps running; it warns only when something fails, usually because DSH changed an interface. Click **Update** to open the plugin detail page, update the plugin and restart DSH. The warning disappears once everything works again.
+The plugin checks DSH versions newer than the one it was verified with. The host and window save their results separately. When the DSH version is known and local storage is available, each check runs once per version, whether it passes or fails. Unfinished checks resume on restart. A warning appears once and stays in Settings after dismissal. Click **Check for updates** in the warning to open the plugin details page. If no compatible update is available, check back later.
 
 **Clicking a notification does not open its session?**
 Clicking a macOS notification opens its session in the DSH window that showed it. Windows supports click-to-open, subject to OS foreground-window restrictions.

@@ -501,10 +501,9 @@ test('settings entries follow slot availability, language and host enablement', 
   assert.equal(syncSettings, undefined, 'client unload stops the host namespace watch')
 })
 
-test('a host that stops answering raises a warning over the window until it answers again', async () => {
+test('a host fault warns once and stays in Settings after dismissal, even when polling recovers', async () => {
   let respond
   let tick
-  let focused = false
   const notified = []
   class Notification {
     static permission = 'granted'
@@ -512,7 +511,7 @@ test('a host that stops answering raises a warning over the window until it answ
   }
   const client = loadClient({
     setTimeout: fn => { tick = fn }, clearTimeout() {},
-    fetch: async () => respond(), Notification, document: { hasFocus: () => focused },
+    fetch: async () => respond(), Notification, document: { hasFocus: () => false },
   })
   const { ctx, entry } = readyCtx({})
   const visited = []
@@ -550,18 +549,112 @@ test('a host that stops answering raises a warning over the window until it answ
   assert.equal(banner(), null)
   assert.equal(pageAlert(), true, 'the settings page keeps saying so after the banner is dismissed')
   await polls(healthy, 1)
-  assert.equal(pageAlert(), false)
-
-  assert.equal(notified.length, 1, 'a fault sends one notification')
+  assert.equal(pageAlert(), true)
   await polls(refused(400), 8)
-  assert.equal(banner(), null, 'the check ended with the first good answer')
-
-  focused = true
   await polls(() => ({ ok: true, status: 200, json: async () => ({ boot: 'a', seq: 0, events: [], focus: [], faults: ['events'] }) }), 3)
-  assert.ok(collect(banner()).some(node => node.children.includes('broken_events')), 'what the host finds broken is shown too')
-  assert.equal(notified.length, 1, 'the banner is enough while DSH is in front')
-  await polls(healthy, 1)
   assert.equal(banner(), null)
+  assert.equal(notified.length, 1, 'the first fault is final')
+})
+
+/** Load a fresh window with a shared storage area and drive its normal notification poll. */
+async function startCheck(storage, version, { missingOpen = false, response = {}, focused = false } = {}) {
+  const sent = []
+  const opened = []
+  let tick
+  let answer = response
+  const client = loadClient({
+    localStorage: storage, window: { __DSH_BOOT__: { release: { version } } },
+    setTimeout: fn => { tick = fn }, clearTimeout() {},
+    document: { hasFocus: () => focused },
+    Notification: class {
+      static permission = 'granted'
+      constructor(title, options) { sent.push(options.body) }
+    },
+    fetch: async () => answer === 'error' ? { ok: false, status: 400 }
+      : { ok: true, json: async () => ({ boot: 'a', seq: 0, events: [], focus: [], ...answer }) },
+  })
+  const { ctx, entry } = readyCtx({})
+  ctx.uiWorkspace = missingOpen ? {} : { openSession: id => opened.push(id) }
+  client.apply(ctx)
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  await flush()
+  const read = entry('shell.overlay').options.inject().hooks.notifyHealth.getSnapshot
+  const poll = async (next, count = 1) => {
+    answer = next
+    for (let i = 0; i < count; i++) {
+      tick()
+      await flush()
+    }
+  }
+  return { sent, read, poll, opened }
+}
+
+function sharedStorage() {
+  const values = new Map()
+  return { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) }
+}
+
+test('a passed window check skips same-version restarts while session clicks still work', async () => {
+  const storage = sharedStorage()
+  const first = await startCheck(storage, '0.3.0-rc.4')
+  await first.poll('error', 6)
+  assert.equal(first.read().broken, false)
+  const again = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  assert.equal(again.read().broken, false)
+  const working = await startCheck(storage, '0.3.0-rc.4', { response: 'error' })
+  await working.poll('error', 6)
+  assert.deepEqual(working.sent, [])
+  await working.poll({ focus: ['S'] })
+  assert.deepEqual(working.opened, ['S'])
+  const changed = await startCheck(storage, '0.3.0-rc.5', { missingOpen: true })
+  assert.equal(changed.read().kind, 'open')
+  assert.equal(changed.sent.length, 1)
+})
+
+test('a failed window check survives a restart silently, and another DSH version checks again', async () => {
+  const storage = sharedStorage()
+  const first = await startCheck(storage, '0.3.0-rc.4', { response: 'error' })
+  await first.poll('error', 4)
+  assert.equal(first.read().kind, 'host')
+  assert.equal(first.sent.length, 1)
+  const again = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  assert.equal(again.read().kind, 'host')
+  assert.equal(again.read().dismissed, true)
+  await again.poll('error', 6)
+  assert.deepEqual(again.sent, [])
+  const changed = await startCheck(storage, '0.3.0-rc.3')
+  assert.equal(changed.read().broken, false)
+})
+
+test('a later task fault is shown by only one window, even after the connection check passed', async () => {
+  const storage = sharedStorage()
+  const one = await startCheck(storage, '9.0.0')
+  const two = await startCheck(storage, '9.0.0')
+  for (const page of [one, two]) {
+    await page.poll({ faults: ['events'] }, 3)
+    assert.equal(page.read().kind, 'events')
+  }
+  assert.equal(one.sent.length, 1)
+  assert.equal(one.read().dismissed, false)
+  assert.equal(two.read().dismissed, true)
+  assert.deepEqual(two.sent, [])
+  const again = await startCheck(storage, '9.0.0')
+  assert.equal(again.read().kind, 'events')
+  assert.equal(again.read().dismissed, true)
+  const focused = await startCheck(storage, '9.0.1', { focused: true, response: { faults: ['events'] } })
+  assert.equal(focused.read().dismissed, false)
+  assert.deepEqual(focused.sent, [], 'the banner is enough when in front')
+  const window = await startCheck(storage, '9.0.2', { response: { faults: ['window'] } })
+  assert.equal(window.read().dismissed, true)
+  assert.deepEqual(window.sent, [], 'the desktop host already sent this notification')
+})
+
+test('unavailable browser storage only limits persistence', async () => {
+  const storage = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
+  const page = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  await page.poll('error', 6)
+  assert.equal(page.sent.length, 1)
+  assert.equal(page.read().kind, 'open')
 })
 
 test('a DSH that can no longer open sessions is reported at once', () => {

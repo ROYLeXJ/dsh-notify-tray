@@ -173,6 +173,76 @@ function notificationHost(t, platform) {
   return { host, settings, native, read, poll, approval }
 }
 
+const computerRequest = (id, name = 'Calendar') => ({
+  agent: { id: 'S', session: { id: 'S', header: {} } },
+  questions: [{ id, intent: { kind: 'approval', subject: { name } } }],
+})
+
+test('Computer Use approvals reach the existing notification queue and respect focus and mute', t => {
+  const { host, settings, poll } = notificationHost(t, 'darwin')
+  const start = id => host.tracker.beginComputerApproval(computerRequest(id))
+  const first = start('cua-app-access')
+  const second = start('cua-app-access')
+  assert.equal(host.tracker.summary().waiting.length, 2)
+  first()
+  first()
+  assert.equal(host.tracker.summary().waiting.length, 1)
+  second()
+  const third = start('cua-system-input')
+  third()
+  const { events, seq } = poll('after=0')
+  assert.deepEqual(events.map(e => e.type || e.kind), ['approval', 'approval', 'withdraw', 'approval', 'withdraw'])
+  assert.match(events[0].display.body, /Calendar/u)
+  assert.match(events[3].display.body, /键盘和鼠标/u)
+  host.reportView('w', 'S')
+  start('cua-app-access')()
+  host.reportView('w')
+  settings.notifyApproval = false
+  start('cua-system-input')()
+  assert.deepEqual(poll('after=' + seq).events, [])
+})
+
+test('Computer Use passes through answers, cancellation and timeouts without taking over DSH decisions', async t => {
+  const { apply } = await import('../lib/index.js')
+  const ctx = fakeCtx()
+  apply(ctx, { notify: vol(false), tray: vol(false), spend: vol(false) })
+  t.after(async () => { for (const dispose of ctx.disposers) await dispose?.() })
+  const [ask] = ctx.handlers['user-questions/request']
+  const waiting = () => getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state').summary.waiting
+  for (const id of ['cua-app-access', 'cua-system-input']) {
+    for (const selected of ['Allow for this session', 'Deny']) {
+      const answer = { answers: [{ id, selected: [selected] }] }
+      let calls = 0
+      const result = await ask(computerRequest(id), async () => {
+        calls++
+        assert.deepEqual(waiting().map(w => w.kind), ['approval'])
+        return answer
+      })
+      assert.equal(calls, 1)
+      assert.equal(result, answer)
+      assert.deepEqual(waiting(), [])
+    }
+    const cancelled = new Error('ASK_CANCELLED')
+    await assert.rejects(ask(computerRequest(id), () => { throw cancelled }), err => err === cancelled)
+    assert.deepEqual(waiting(), [])
+    const deadline = new AbortController()
+    let finish
+    const pending = ask({ ...computerRequest(id), signal: deadline.signal }, () => new Promise(resolve => { finish = resolve }))
+    assert.equal(waiting().length, 1)
+    deadline.abort(new Error('ASK_TIMED_OUT'))
+    assert.deepEqual(waiting(), [], 'even a stalled answerer cannot keep the approval on screen')
+    finish()
+    await pending
+  }
+  const child = computerRequest('cua-app-access')
+  child.agent.session.header.origin = 'subagent'
+  const ordinary = computerRequest('cua-app-access')
+  delete ordinary.questions[0].intent
+  for (const request of [child, ordinary, computerRequest('other'), { ...computerRequest('cua-system-input'), signal: AbortSignal.abort() }]) {
+    assert.equal(await ask(request, () => waiting().length), 0)
+  }
+})
+
 test('macOS delivers formatted shows and withdrawals by cursor to the listening windows', async t => {
   const { host, native, read, poll, approval } = notificationHost(t, 'darwin')
   const store = new Map()
