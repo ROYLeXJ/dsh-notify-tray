@@ -74,6 +74,16 @@ await item.Activate(0, 0)
 await new Promise(r => setTimeout(r, 50))
 assert.deepEqual(actions, ['open:s2', 'show-app'])
 
+// Exercise changes on the same exported item, including clearing NeedsAttention.
+for (const state of ['idle', 'running', 'attention', 'done', 'error', 'idle']) {
+  tray.update({ ...view, state })
+  const status = await props.Get('org.kde.StatusNotifierItem', 'Status')
+  assert.equal(status.value, state === 'attention' ? 'NeedsAttention' : 'Active', state)
+  const icons = await props.Get('org.kde.StatusNotifierItem', 'IconPixmap')
+  assert.ok(icons.value.length > 0 && icons.value.every(([w, h, pixels]) =>
+    pixels.length === w * h * 4 && pixels.some(byte => byte !== 0)), state)
+}
+
 const sent = []
 const closed = []
 class Notifications extends Interface {

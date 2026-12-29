@@ -1,17 +1,22 @@
 // End-to-end over a fake cordis context: host apply() → route → client.js poll → Notification.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, renameSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { createHost } from '../lib/host/context.js'
 import { setupNotifications } from '../lib/host/notify.js'
 import { setupRoutes } from '../lib/host/routes.js'
 import { setupTray } from '../lib/host/tray.js'
+import { showApp } from '../lib/system.js'
 import { speak } from '../lib/voice.js'
+import { activationRoot, issueWindowsClick, readWindowsClicks } from '../lib/windows-toast.js'
 
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-notify-tray-'))
+process.env.LOCALAPPDATA = mkdtempSync(join(tmpdir(), 'whale-appdata-'))
 
 /** A cordis-like context whose web server records routes by path; set `ctx.rejection` to refuse requests. */
 function fakeCtx() {
@@ -91,6 +96,36 @@ async function startWindow(read, { store = new Map(), permission = 'granted' } =
   return { shown, opened, requests, document, Notification, tick: async () => { timer(); await flush() } }
 }
 
+test('health and account requests use the running DSH profile version even with another DSH installed', async t => {
+  const { apply } = await import('../lib/index.js')
+  const ctx = fakeCtx()
+  const version = '9.9.9-rc.1'
+  const other = mkdtempSync(join(tmpdir(), 'dsh-other-'))
+  writeFileSync(join(other, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.1' }))
+  const previous = process.env.DSH_NOTIFY_TRAY_PI_AI
+  const home = process.env.DSH_HOME
+  process.env.DSH_HOME = other
+  process.env.DSH_NOTIFY_TRAY_PI_AI = other
+  t.after(() => {
+    process.env.DSH_HOME = home
+    if (previous === undefined) delete process.env.DSH_NOTIFY_TRAY_PI_AI
+    else process.env.DSH_NOTIFY_TRAY_PI_AI = previous
+    for (const dispose of ctx.disposers.reverse()) dispose?.()
+  })
+  ctx.get = key => key === 'profileContext' ? { runtimeVersion: version } : undefined
+  let requested
+  ctx.services.deepseekAccount = { getBalance: async client => { requested = client.version } }
+  apply(ctx, { notify: false, tray: false, balancePollMinutes: 5 })
+  assert.equal(requested, version)
+  const session = { id: 'check', header: {} }
+  const agent = { id: session.id, session }
+  for (let i = 0; i < 2; i += 1) {
+    ctx.emit('agent/status', { agent, status: 'running' })
+    ctx.emit('agent/status', { agent, status: 'idle' })
+  }
+  assert.deepEqual(getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?lite=1').faults, ['events'])
+})
+
 test('session events update state without emitting browser notifications', async () => {
   const { apply } = await import('../lib/index.js')
   const ctx = fakeCtx()
@@ -155,13 +190,19 @@ test('session events update state without emitting browser notifications', async
   assert.ok(catalog.providers.some(p => p.id === 'kimi' && p.plans.some(x => x.id === 'cn-pro')))
 })
 
-function notificationHost(t, platform) {
+function notificationHost(t, platform, profile = 'web') {
   const ctx = fakeCtx()
+  ctx.get = key => key === 'profileContext' ? { name: profile, runtimeVersion: '0.4.0-rc.1' } : undefined
   const settings = { channel: 'system', notifyApproval: true, suppressWhenFocused: true, sound: false }
   const host = createHost(ctx, settings, { platform })
   const native = []
+  const clicks = new Map()
   setupNotifications(ctx, host, {
-    send: async notice => { native.push(['show', notice.key]); return true },
+    send: async notice => {
+      native.push(['show', notice.key])
+      clicks.set(notice.key, notice.onClick)
+      return true
+    },
     withdraw: async key => { native.push(['withdraw', key]); return true },
   })
   setupRoutes(ctx, host)
@@ -171,7 +212,7 @@ function notificationHost(t, platform) {
   const approval = (id, action = 'asked') => host.tracker.sessionEvent({ id }, {
     type: 'approval/' + action, data: { id: 'a', reason: '确认操作' },
   })
-  return { host, settings, native, read, poll, approval }
+  return { ctx, host, settings, native, read, poll, approval, clicks }
 }
 
 const computerRequest = (id, name = 'Calendar') => ({
@@ -345,6 +386,39 @@ test('macOS filters muted, disabled and focused notices and closes window alerts
 })
 
 for (const platform of ['win32', 'linux']) {
+  test(platform + ' reports running, approval, success and failure without browser duplicates', async t => {
+    const { ctx, host, settings, read, native, approval } = notificationHost(t, platform, 'desktop')
+    setupTray(ctx, host)
+    Object.assign(settings, { notifyCompleted: true, notifyFailed: true, errorHoldMinutes: 10 })
+    const page = await startWindow(read)
+    const session = { id: 'task' }
+    const agent = { id: session.id, session }
+    const state = () => read('/notify-tray/state')
+    const done = kind => {
+      host.tracker.sessionEvent(session, { type: 'turn/end', data: { reason: { kind } } })
+      host.tracker.agentStatus(agent, 'idle')
+    }
+    assert.equal(state().tray.supported, platform === 'linux')
+    assert.equal(host.view().state, 'idle')
+    host.tracker.agentStatus(agent, 'running')
+    assert.equal(state().summary.running, 1)
+    assert.equal(host.view().state, 'running')
+    approval(session.id)
+    assert.equal(host.view().state, 'attention')
+    approval(session.id, 'decided')
+    assert.equal(host.view().state, 'running')
+    done('completed')
+    assert.equal(host.view().state, 'done')
+    host.tracker.agentStatus(agent, 'running')
+    done('error')
+    assert.equal(host.view().state, 'error')
+    await page.tick()
+    assert.deepEqual(page.shown, [])
+    assert.deepEqual(native, [['show', 'task'], ['withdraw', 'task'], ['show', 'task'], ['show', 'task']])
+    assert.equal(state().summary.today.completed, 1)
+    assert.equal(state().summary.today.failed, 1)
+  })
+
   test(platform + ' uses only native delivery while an authorized window is open', async t => {
     const { native, read, poll, approval } = notificationHost(t, platform)
     const page = await startWindow(read)
@@ -368,8 +442,7 @@ test('a client without the host capability ignores events and never requests per
   assert.deepEqual(page.shown, [])
 })
 
-test('Windows foreground polls deliver only explicit clicks from the correct profile, once', async () => {
-  const { issueWindowsClick, readWindowsClicks } = await import('../lib/windows-toast.js')
+test('Windows click tickets are single-use and scoped to the right profile', () => {
   const root = mkdtempSync(join(tmpdir(), 'whale-clicks-'))
   const dir = join(root, 'profile')
   const ticket = id => issueWindowsClick(dir, id, 'dsh://open', root)
@@ -380,6 +453,56 @@ test('Windows foreground polls deliver only explicit clicks from the correct pro
   assert.deepEqual(readWindowsClicks(dir, { root }), ['A'])
   assert.deepEqual(readWindowsClicks(dir, { root }), [])
   assert.ok(readFileSync(join(root, latest + '.pending'), 'utf8').endsWith('"B"'))
+})
+
+// On Windows run the shipped C# handler, replacing only the final ShellExecute
+// with a recorder so the test needs no protocol registration or desktop.
+function activateToast(ticket) {
+  const root = activationRoot()
+  if (process.platform !== 'win32') {
+    const path = join(root, ticket)
+    return renameSync(path + '.pending', path + '.clicked')
+  }
+  const compiler = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe')
+  const source = fileURLToPath(new URL('../lib/ToastActivator.cs', import.meta.url))
+  const recorder = join(root, 'Recorder.cs')
+  const exe = join(root, 'activate-test.exe')
+  writeFileSync(recorder, `internal static class Process {
+    public static void Start(System.Diagnostics.ProcessStartInfo target) {
+      System.Console.Write(target.FileName);
+    }
+  }`)
+  execFileSync(compiler, ['/nologo', '/target:exe', '/out:' + exe, source, recorder])
+  const click = () => execFileSync(exe, ['dsh-notify-tray://click/' + ticket], { encoding: 'utf8', windowsHide: true })
+  assert.equal(click(), 'dsh://open')
+  assert.equal(click(), '', 'activating the same toast twice must not launch DSH twice')
+}
+
+test('Windows waits for the foreground window and opens only the clicked notification once', async t => {
+  const { ctx, host, read, approval, native } = notificationHost(t, 'win32')
+  setupTray(ctx, host)
+  const page = await startWindow(read)
+  const state = read('/notify-tray/state')
+  assert.equal(state.platform, 'win32')
+  assert.equal(state.tray.supported, false)
+  approval('clicked')
+  approval('pending')
+  await flush()
+  assert.deepEqual(native, [['show', 'clicked'], ['show', 'pending']])
+  const ticket = issueWindowsClick(host.dir, 'clicked', 'dsh://open')
+  issueWindowsClick(host.dir, 'pending', 'dsh://open')
+  page.document.hasFocus = () => true
+  await page.tick()
+  assert.deepEqual(page.opened, [], 'switching back to DSH is not a click')
+  page.document.hasFocus = () => false
+  activateToast(ticket)
+  await page.tick()
+  assert.deepEqual(page.opened, [], 'background windows leave clicks for the foreground window')
+  page.document.hasFocus = () => true
+  await page.tick()
+  await page.tick()
+  assert.deepEqual(page.opened, ['clicked'])
+  assert.deepEqual(page.shown, [])
 })
 
 test('lite polls skip the money snapshot; the settings page gets `unchanged` for a rev it holds; answered questions are taken back', async () => {
@@ -425,21 +548,80 @@ test('a settings snapshot leaves queued tray clicks for the next notification po
   assert.deepEqual(read('lite=1&after=-1').focus, [])
 })
 
-test('on Linux a notification click reuses an open DSH tab instead of opening another one', () => {
-  const ctx = fakeCtx()
-  const host = createHost(ctx, {}, { platform: 'linux' })
-  host.notices = { seq: 0 }
-  setupRoutes(ctx, host)
+test('Linux notification clicks reuse a polling DSH tab and open a new one when polling expires', async t => {
+  let now = 10_000
+  t.mock.method(Date, 'now', () => now)
+  const { ctx, host, read, approval, clicks } = notificationHost(t, 'linux')
   setupTray(ctx, host)
   let opened = 0
   host.open = () => { opened += 1 }
-  host.onAction('open:S1')
+  const state = read('/notify-tray/state')
+  assert.equal(state.platform, 'linux')
+  assert.equal(state.tray.supported, true)
+  const click = async id => {
+    approval(id)
+    await flush()
+    clicks.get(id)()
+  }
+  await click('S1')
   assert.equal(opened, 1, 'no tab has polled yet: open the web GUI')
-  assert.deepEqual(getJson(ctx.routes['/notify-tray/state'], '/notify-tray/state?lite=1&after=-1').focus, ['S1'])
-  host.onAction('open:S2')
+  const page = await startWindow(read)
+  assert.deepEqual(page.opened, ['S1'])
+  now += 2000
+  await click('S2')
   assert.equal(opened, 1, 'a tab just polled: it switches to the session by itself')
-  assert.deepEqual(host.focusQueue, ['S2'])
-  for (const dispose of ctx.disposers) dispose?.()
+  await page.tick()
+  await page.tick()
+  assert.deepEqual(page.opened, ['S1', 'S2'])
+  assert.deepEqual(page.shown, [])
+  now += 6000
+  await click('S3')
+  assert.equal(opened, 2, 'three missed polls: open a new tab')
+  const next = await startWindow(read)
+  assert.deepEqual(next.opened, ['S3'])
+  host.onAction('show-app')
+  assert.equal(opened, 3, 'an explicit request to open DSH still works')
+})
+
+test('Linux Desktop activates the client even when a hidden window polls, without opening a web tab', async t => {
+  const { ctx, host, read, approval, clicks } = notificationHost(t, 'linux', 'desktop')
+  setupTray(ctx, host)
+  const page = await startWindow(read)
+  const calls = []
+  host.webOrigin = () => assert.fail('desktop clicks must not open a browser')
+  host.open = () => showApp(host, async (command, args, options) => {
+    calls.push([command, ...args])
+    assert.equal(options.env.ELECTRON_RUN_AS_NODE, undefined)
+    return true
+  })
+  approval('A')
+  await flush()
+  clicks.get('A')()
+  await page.tick()
+  await page.tick()
+  assert.deepEqual(page.opened, ['A'])
+  host.onAction('show-app')
+  assert.deepEqual(calls, [['xdg-open', 'dsh://open'], ['xdg-open', 'dsh://open']])
+})
+
+test('Linux Desktop falls back to the desktop executable when the URI handler is unavailable', async t => {
+  for (const [key, value] of Object.entries({ ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: '/opt/DeepSeek Harness' })) {
+    const previous = process.env[key]
+    process.env[key] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[key]
+      else process.env[key] = previous
+    })
+  }
+  const calls = []
+  const opened = await showApp({ platform: 'linux', desktop: true }, async (command, args, options) => {
+    assert.equal(options.env.ELECTRON_RUN_AS_NODE, undefined)
+    calls.push([command, args, !!options.detached])
+    return command !== 'xdg-open'
+  })
+  assert.equal(opened, true)
+  assert.deepEqual(calls, [['xdg-open', ['dsh://open'], false], ['/opt/DeepSeek Harness', [], true]])
+  assert.equal(process.env.ELECTRON_RUN_AS_NODE, '1')
 })
 
 test('on macOS a notification click still brings the desktop window forward', () => {

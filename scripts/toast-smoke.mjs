@@ -5,13 +5,13 @@
 // PASS / FAIL; watch the bottom-right corner too.
 import { spawnSync } from 'node:child_process'
 import { systemNotify, systemWithdraw, toastTag } from '../lib/system.js'
+import { WINDOWS_SENDER } from '../lib/windows-toast.js'
 
 if (process.platform !== 'win32') {
   console.log('这个脚本只在 Windows 上运行。')
   process.exit(0)
 }
 
-const AUMID = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'
 const KEY = 'toast-smoke'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -19,11 +19,11 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 function shownTags() {
   const script = [
     '$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]',
-    `[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('${AUMID}') | Where-Object { $_.Group -eq 'dsh-notify-tray' } | ForEach-Object { $_.Tag }`,
+    `[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('${WINDOWS_SENDER}') | Where-Object { $_.Group -eq 'dsh-notify-tray' } | ForEach-Object { $_.Tag }`,
   ].join('; ')
   const encoded = Buffer.from(script, 'utf16le').toString('base64')
   const out = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', windowsHide: true })
-  if (out.status !== 0) return { error: (out.stderr || '').trim() }
+  if (out.status !== 0) return { error: out.stderr?.trim() || out.error?.message || 'PowerShell exit ' + out.status }
   return { tags: out.stdout.split(/\r?\n/u).map(s => s.trim()).filter(Boolean) }
 }
 
@@ -31,6 +31,7 @@ let failed = 0
 function check(step, expected) {
   const { tags, error } = shownTags()
   if (error) {
+    failed += 1
     console.log(`  ? 读不到通知中心：${error}`)
     return
   }

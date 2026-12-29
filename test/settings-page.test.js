@@ -106,7 +106,7 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   assert.deepEqual(tabs.map(n => n.props['aria-selected']), [true, false, false], 'notifications open first')
   assert.deepEqual(nodes.filter(n => n.props.className === 'dnt-tile-label').map(n => n.children[0]), [zhDict.notify, zhDict.tray, zhDict.spend], 'three modules side by side')
   assert.equal(count(nodes, 'Checkbox'), 5, 'five notify checkboxes in one row')
-  assert.equal(count(nodes, 'Switch'), 5, 'three module switches + sound + quiet-while-focused')
+  assert.equal(count(nodes, 'Switch'), 6, 'three modules, sound, quiet-while-focused and sidebar')
   assert.equal(count(nodes, 'SegmentedControl'), 0)
   assert.equal(count(nodes, 'select'), 0, 'spend options live in their own tab')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
@@ -126,7 +126,7 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   nodes = collect(render(Component(props)))
   assert.equal(count(nodes, 'Checkbox'), 0)
   assert.equal(count(nodes, 'SegmentedControl'), 1, 'menu-bar label style')
-  assert.equal(count(nodes, 'Switch'), 4, 'three module switches + spend beside the icon')
+  assert.equal(count(nodes, 'Switch'), 5, 'three modules, spend beside the icon and sidebar')
   assert.equal(count(nodes, 'SettingsValueField'), 1, 'failure hold')
 
   // Spend: today's card and the plan picker; the rest folded under Advanced.
@@ -423,6 +423,27 @@ test('settings page guesses the OS from the browser until the host answers', asy
   assert.ok(unknown.labels.includes(unknown.zh.titleStyle), 'unknown OS shows everything')
 })
 
+test('the plugin detail embeds the shared form without a second heading or update button', () => {
+  const { ctx, entry, disposers } = readyCtx({ notify: false, spend: false, tray: false })
+  loadClient().apply(ctx)
+  const { options, Component } = entry('plugins.bundle.config')
+  assert.equal(options.key, 'dsh-notify-tray')
+  const face = options.inject()
+  const t = ctx.locale.bind(options.locale)
+  const nodes = collect(render(Component(pageProps(face, { t, view: 'page' }))))
+  assert.equal(nodes.some(node => node.type === 'h1' || node.children.includes(t('checkUpdate'))), false)
+  assert.ok(nodes.some(node => node.props.id === 'notify-tray-bundle-panel'))
+  const toggle = nodes.find(n => n.type === 'Switch' && n.props.label === t('showInSidebar'))
+  assert.equal(toggle.props.checked, true)
+  toggle.props.onChange(false)
+  for (const name of ['main', 'settings.section']) {
+    const store = entry(name).options.inject().hooks.notifyTray
+    assert.equal(store, face.hooks.notifyTray)
+    assert.equal(store.getSnapshot().fields.showInSidebar.text, 'off')
+  }
+  for (const dispose of disposers.reverse()) dispose()
+})
+
 test('settings entries follow slot availability, language and host enablement', () => {
   const registrations = new Map()
   const dictionaries = {}
@@ -433,6 +454,8 @@ test('settings entries follow slot availability, language and host enablement', 
   let served = false
   let currentLanguage = 'zh'
   let namespace
+  let onSettings
+  const value = { showInSidebar: false }
   const ctx = {
     uiWorkspace: { openSession() {} },
     sessions: { list: { getSnapshot: () => ({ byId: {} }) } },
@@ -442,7 +465,13 @@ test('settings entries follow slot availability, language and host enablement', 
       bind: ns => key => dictionaries[ns][currentLanguage][key],
     },
     configForms: {
-      get: ns => { namespace = ns; return { getSnapshot: () => ({ value: {}, status: 'ready', writable: true }) } },
+      get: ns => {
+        namespace = ns
+        return {
+          getSnapshot: () => ({ value, status: 'ready', writable: true }),
+          subscribe: fn => { onSettings = fn; return () => { onSettings = undefined } },
+        }
+      },
       whileServed: (names, register) => {
         assert.deepEqual(Array.from(names), ['notify-tray'])
         let stop
@@ -479,26 +508,65 @@ test('settings entries follow slot availability, language and host enablement', 
   const section = registrations.get('settings.section:notify-tray')
   assert.equal(section.options.label(), '小鲸鱼通知站', 'settings can open before the main sidebar mounts')
   assert.equal(registrations.size, 2)
-  for (const slot of ['main', 'sidebar.panellist']) {
+  for (const slot of ['main', 'sidebar.panellist', 'plugins.bundle.config']) {
     readySlots.add(slot)
     slotMounts.get(slot)()
   }
-  const sidebar = registrations.get('sidebar.panellist:notify-tray')
+  const key = 'sidebar.panellist:notify-tray'
+  assert.equal(registrations.has(key), false, 'hidden at startup')
+  assert.ok(registrations.has('plugins.bundle.config:dsh-notify-tray'))
+  value.showInSidebar = true
+  onSettings()
+  onSettings()
+  const sidebar = registrations.get(key)
   assert.ok(registrations.has(`main:${sidebar.options.id}`), 'sidebar navigates to a registered main panel')
   assert.equal(sidebar.options.label(), '小鲸鱼通知站')
   currentLanguage = 'en'
   assert.equal(section.options.label(), 'Whale Notify Station')
   assert.equal(sidebar.options.label(), 'Whale Notify Station', 'sidebar follows live language changes')
+  value.showInSidebar = false
+  onSettings()
+  assert.equal(registrations.has(key), false)
+  assert.ok(registrations.has('main:notify-tray'), 'the open panel stays usable')
+  assert.equal(registrations.get('settings.section:notify-tray'), section)
+  assert.ok(registrations.has('plugins.bundle.config:dsh-notify-tray'))
   served = false
   syncSettings()
+  assert.equal(onSettings, undefined)
   assert.equal(registrations.size, 0, 'disabling the host removes its settings and shortcuts')
   served = true
   syncSettings()
-  assert.equal(registrations.size, 4, 're-enabling restores each entry once')
+  assert.equal(registrations.size, 4, 're-enabling keeps the sidebar hidden')
+  value.showInSidebar = true
+  onSettings()
+  assert.equal(registrations.size, 5, 'the sidebar can be restored after re-enabling')
   for (const dispose of disposers.reverse()) dispose()
   assert.equal(registrations.size, 0, 'client unload removes all entries')
   assert.equal(slotMounts.size, 0)
   assert.equal(syncSettings, undefined, 'client unload stops the host namespace watch')
+})
+
+test('update checks prefer the Cordis 4.3 service key and still work on older DSH windows', async () => {
+  for (const key of ['remote:pluginManager', 'remote.pluginManager', 'property']) {
+    const { ctx, entry, disposers } = readyCtx({})
+    const lookups = []
+    const manager = {
+      listBundles: async () => ({ ok: true, value: [{ name: 'dsh-notify-tray', version: '0.1.19', update: 'registry' }] }),
+      listVersions: async () => ({ ok: true, value: { status: 'listed', installed: '0.1.19', versions: [] } }),
+    }
+    ctx.get = name => {
+      lookups.push(name)
+      if (name === key) return manager
+    }
+    if (key === 'property') ctx.remote = { pluginManager: manager }
+    loadClient().apply(ctx)
+    const page = entry('settings.section').options.inject()
+    await page.checkUpdate()
+    assert.equal(page.hooks.notifyUpdate.getSnapshot().phase, 'current', key)
+    assert.equal(lookups[0], 'remote:pluginManager')
+    if (key === 'remote:pluginManager') assert.equal(lookups.length, 1)
+    for (const dispose of disposers.reverse()) dispose()
+  }
 })
 
 test('a host fault warns once and stays in Settings after dismissal, even when polling recovers', async () => {
@@ -596,33 +664,33 @@ function sharedStorage() {
 
 test('a passed window check skips same-version restarts while session clicks still work', async () => {
   const storage = sharedStorage()
-  const first = await startCheck(storage, '0.3.0-rc.4')
+  const first = await startCheck(storage, '9.0.0-rc.4')
   await first.poll('error', 6)
   assert.equal(first.read().broken, false)
-  const again = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  const again = await startCheck(storage, '9.0.0-rc.4', { missingOpen: true })
   assert.equal(again.read().broken, false)
-  const working = await startCheck(storage, '0.3.0-rc.4', { response: 'error' })
+  const working = await startCheck(storage, '9.0.0-rc.4', { response: 'error' })
   await working.poll('error', 6)
   assert.deepEqual(working.sent, [])
   await working.poll({ focus: ['S'] })
   assert.deepEqual(working.opened, ['S'])
-  const changed = await startCheck(storage, '0.3.0-rc.5', { missingOpen: true })
+  const changed = await startCheck(storage, '9.0.0-rc.5', { missingOpen: true })
   assert.equal(changed.read().kind, 'open')
   assert.equal(changed.sent.length, 1)
 })
 
 test('a failed window check survives a restart silently, and another DSH version checks again', async () => {
   const storage = sharedStorage()
-  const first = await startCheck(storage, '0.3.0-rc.4', { response: 'error' })
+  const first = await startCheck(storage, '9.0.0-rc.4', { response: 'error' })
   await first.poll('error', 4)
   assert.equal(first.read().kind, 'host')
   assert.equal(first.sent.length, 1)
-  const again = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  const again = await startCheck(storage, '9.0.0-rc.4', { missingOpen: true })
   assert.equal(again.read().kind, 'host')
   assert.equal(again.read().dismissed, true)
   await again.poll('error', 6)
   assert.deepEqual(again.sent, [])
-  const changed = await startCheck(storage, '0.3.0-rc.3')
+  const changed = await startCheck(storage, '9.0.0-rc.3')
   assert.equal(changed.read().broken, false)
 })
 
@@ -651,7 +719,7 @@ test('a later task fault is shown by only one window, even after the connection 
 
 test('unavailable browser storage only limits persistence', async () => {
   const storage = { getItem() { throw new Error('denied') }, setItem() { throw new Error('denied') } }
-  const page = await startCheck(storage, '0.3.0-rc.4', { missingOpen: true })
+  const page = await startCheck(storage, '9.0.0-rc.4', { missingOpen: true })
   await page.poll('error', 6)
   assert.equal(page.sent.length, 1)
   assert.equal(page.read().kind, 'open')
@@ -666,7 +734,7 @@ test('a DSH that can no longer open sessions is reported at once', () => {
 })
 
 test('a page served in place of the route is a fault, but a DSH no newer than the verified one is never checked', async () => {
-  for (const [version, kind] of [['9.9.9', 'host'], ['0.3.0-rc.1', undefined], ['0.2.2-rc.5', undefined]]) {
+  for (const [version, kind] of [['9.9.9', 'host'], ['0.4.0-rc.1', undefined], ['0.3.0-rc.5', undefined], ['0.2.2-rc.5', undefined]]) {
     let tick
     const client = loadClient({
       window: { __DSH_BOOT__: { release: { version } } }, setTimeout: fn => { tick = fn }, clearTimeout() {},

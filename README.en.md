@@ -7,7 +7,7 @@ Send system notifications when tasks end or need attention, and show task progre
 ## Get started
 
 1. In DSH, open **Plugins → Add plugin**, enter `dsh-notify-tray` to install and enable it, then restart DSH.
-2. Open **Settings → Whale Notify Station**, or click the whale icon in the main sidebar.
+2. Open **Plugins → Whale Notify Station → Settings**, **Settings → Whale Notify Station**, or the whale in the left sidebar. Turning off **Show in left sidebar** hides only the shortcut. You can restore it from either settings page.
 3. Click the **Notifications**, **Status-bar whale**, and **Spend & plan** cards at the top of the page to switch panels, and use the switch in each card's top-right corner to turn modules on or off (**Status-bar whale** is not shown on Windows). The three modules are independent; changes save automatically and apply immediately without a restart.
 4. Use the layout buttons in the page's top-right corner to switch between **Show all** (all three modules on one page, each with its switch beside its heading) and **By module** (the default card layout above). The choice is remembered in the current browser.
 
@@ -62,6 +62,8 @@ The plugin checks DSH versions newer than the one it was verified with. The host
 
 **Clicking a notification does not open its session?**
 Clicking a macOS notification opens its session in the DSH window that showed it. Windows supports click-to-open, subject to OS foreground-window restrictions.
+
+On Linux, clicking a notification in the desktop app uses `dsh://open` to bring the client forward and open the session. With `dsh web`, the plugin reuses a tab that polled within the last six seconds. Otherwise it opens the web page.
 
 **Spend or quota looks wrong?**
 Check **Price source**, **Currency**, and **USD rate** under **Advanced** in the **Spend & plan** panel, and whether a manual **Remaining** value under **Plan details** is overriding automatic queries.
