@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
@@ -39,7 +40,7 @@ const collect = (tree, out = []) => { if (tree && typeof tree === 'object') { if
 const CLIENT_SOURCE = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 
 /** Evaluate lib/client.js in a browser-ish sandbox; `globals` (and `window`) override the stubs. */
-function loadClient({ window = {}, ...globals } = {}) {
+function loadClient({ window = {}, asset = path => path, ...globals } = {}) {
   let factory
   vm.runInNewContext(CLIENT_SOURCE, {
     console, setTimeout, clearTimeout, setInterval: () => 0, clearInterval() {},
@@ -48,7 +49,8 @@ function loadClient({ window = {}, ...globals } = {}) {
     ...globals,
     window: { __ModuleLoader__: { load: module => { factory = module.factory } }, ...window },
   })
-  return factory(name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name])
+  const require = name => ({ react: React, '@deepseek-ai/dsh-client-ui-primitives': ui })[name]
+  return factory(Object.assign(require, { asset }))
 }
 
 /** A client ctx whose slots, settings namespace and dictionaries are all ready at once. */
@@ -64,7 +66,7 @@ function readyCtx(values) {
     configForms: { get: () => ({ getSnapshot: () => ({ status: 'ready', writable: true, value: values }), subscribe: () => () => {} }), whileServed: (_ns, fn) => fn() },
     slots: { inject: (_name, fn) => fn(), register: (options, Component) => { registrations.push({ options, Component }); return () => {} } },
   }
-  const entry = name => registrations.find(r => r.options.name === name)
+  const entry = (name, id) => registrations.find(r => r.options.name === name && (!id || r.options.id === id))
   return { ctx, disposers, dictionaries, entry }
 }
 
@@ -99,14 +101,14 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   const heading = nodes.find(n => n.type === 'h1')
   assert.deepEqual(heading.children, [zhDict.title], 'a plain DSH-style title')
   assert.ok(nodes.some(n => n.type === 'p' && n.children.includes(zhDict.subtitle)), 'one short subtitle')
-  assert.equal(count(nodes, 'img'), 0, 'no hero artwork')
+  assert.equal(count(collect(nodes.find(n => n.type === 'header')), 'img'), 0, 'no hero artwork')
   assert.equal(count(nodes, 'SettingsForm'), 0, 'no manual-save footer or discard-on-unmount wrapper')
   assert.ok(nodes.some(n => n.props.className === 'dnt-label' && n.children.includes(zhDict.version)), 'the version is the last row')
   const tabs = nodes.filter(n => n.props.role === 'tab')
   assert.deepEqual(tabs.map(n => n.props['aria-selected']), [true, false, false], 'notifications open first')
   assert.deepEqual(nodes.filter(n => n.props.className === 'dnt-tile-label').map(n => n.children[0]), [zhDict.notify, zhDict.tray, zhDict.spend], 'three modules side by side')
   assert.equal(count(nodes, 'Checkbox'), 5, 'five notify checkboxes in one row')
-  assert.equal(count(nodes, 'Switch'), 6, 'three modules, sound, quiet-while-focused and sidebar')
+  assert.equal(count(nodes, 'Switch'), 7, 'three modules, sound, quiet-while-focused, icon and sidebar')
   assert.equal(count(nodes, 'SegmentedControl'), 0)
   assert.equal(count(nodes, 'select'), 0, 'spend options live in their own tab')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
@@ -126,8 +128,15 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   nodes = collect(render(Component(props)))
   assert.equal(count(nodes, 'Checkbox'), 0)
   assert.equal(count(nodes, 'SegmentedControl'), 1, 'menu-bar label style')
-  assert.equal(count(nodes, 'Switch'), 5, 'three modules, spend beside the icon and sidebar')
+  assert.equal(count(nodes, 'Switch'), 6, 'three modules, spend beside the icon, icon and sidebar')
   assert.equal(count(nodes, 'SettingsValueField'), 1, 'failure hold')
+  const tray = { supported: true, enabled: true, shown: false, failed: true }
+  live.live.state = { platform: 'darwin', tray }
+  const hasRetry = () => collect(render(Component(props))).some(n => n.type === 'button' && n.children.includes(zhDict.trayRetry))
+  assert.ok(hasRetry(), 'a failed helper offers a retry in the tray tab')
+  tray.shown = true
+  tray.failed = false
+  assert.equal(hasRetry(), false, 'the retry disappears once the helper is back')
 
   // Spend: today's card and the plan picker; the rest folded under Advanced.
   live.open.tab = 'spend'
@@ -163,8 +172,8 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
 })
 
 test('settings page: choosing a provider fills the plan preset and shows quota fields', async () => {
-  const catalog = { providers: [{ id: 'kimi', name: 'Kimi', keyEnv: 'KIMI_API_KEY', pricingUrl: 'https://k/price', consoleUrl: 'https://k/console', quota: { kind: 'kimi-usage', url: 'https://api.kimi.com/coding/v1/usages' }, prices: [], plans: [{ id: 'allegro', name: 'Kimi Code · Allegro', price: 199, currency: 'CNY', period: 'month', quotaText: '每 5 小时 ≈ 1000 次' }] }] }
-  const state = { pricing: { provider: 'kimi-coding', model: 'kimi-for-coding', name: 'Kimi For Coding', listed: { input: 0.95, cacheRead: 0.19, cacheWrite: 0, output: 4, currency: 'USD' }, effective: { input: 6.84, cacheRead: 1.37, output: 28.8, currency: 'CNY', source: 'catalog' } }, plan: { canFetch: true, fetchKind: 'kimi-usage', fetchUrl: 'https://api.kimi.com/coding/v1/usages', apiKeyEnv: 'KIMI_API_KEY', lines: ['额度 剩余 680 / 1000'], fetch: { ok: true, at: Date.now() }, remaining: '68%', remainingSource: 'api' }, catalogLoaded: true }
+  const catalog = { providers: [{ id: 'kimi', name: 'Kimi', keyEnv: 'KIMI_API_KEY', pricingUrl: 'https://k/price', consoleUrl: 'https://k/console', quota: { kind: 'kimi-usage', url: 'https://api.kimi.com/coding/v1/usages' }, plans: [{ id: 'allegro', name: 'Kimi Code · Allegro', price: 199, currency: 'CNY', period: 'month', quotaText: '每 5 小时 ≈ 1000 次' }] }] }
+  const state = { pricing: { provider: 'kimi-coding', model: 'kimi-for-coding', name: 'Kimi For Coding', listed: { input: 0.95, cacheRead: 0.19, cacheWrite: 0, output: 4, currency: 'USD' }, effective: { input: 6.84, cacheRead: 1.37, output: 28.8, currency: 'CNY', source: 'catalog' } }, plan: { providerId: 'kimi', planId: '', canFetch: true, fetchKind: 'kimi-usage', fetchUrl: 'https://api.kimi.com/coding/v1/usages', apiKeyEnv: 'KIMI_API_KEY', lines: ['额度 剩余 680 / 1000'], fetch: { ok: true, at: Date.now() }, remaining: '68%', remainingSource: 'api' }, catalogLoaded: true }
   const client = loadClient({
     fetch: url => Promise.resolve({ ok: true, json: () => Promise.resolve(url.startsWith('notify-tray/catalog') ? catalog : { ...state, boot: 'b', seq: 0, focus: [], events: [] }) }),
   })
@@ -202,6 +211,7 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
   assert.equal(fields().planName.text, 'Kimi Code · Allegro')
   assert.equal(fields().planPrice.text, '199')
   assert.equal(fields().planQuota.text, '每 5 小时 ≈ 1000 次')
+  assert.doesNotMatch(JSON.stringify(render(Component(props))), /剩余 68%|剩余 680/, 'a new preset hides the previous quota until the next poll')
   // Both the reference and endpoint can be inherited from the deployment.
   values.planApiKeyEnv = 'PERSONAL_KIMI_KEY'
   values.planQuotaUrl = 'https://previous.example/quota'
@@ -216,9 +226,16 @@ test('settings page: choosing a provider fills the plan preset and shows quota f
   assert.equal(fields().planQuotaUrl.text, '')
   face.edit('planApiKeyEnv', 'PERSONAL_CUSTOM_KEY')
   face.edit('planQuotaUrl', 'https://custom.example/quota')
+  face.edit('planBalance', '42')
+  face.edit('planRemaining', '100')
+  face.edit('planResetAt', 'tomorrow')
+  client.__settingsLive.live.state.plan = { providerId: 'custom', planId: '', remaining: '100', resetAt: 'tomorrow' }
+  assert.match(JSON.stringify(render(Component(props))), /剩余 100 · tomorrow 重置/)
   chooseProvider('kimi')
   assert.equal(fields().planApiKeyEnv.text, 'KIMI_API_KEY')
   assert.equal(fields().planQuotaUrl.text, '')
+  for (const name of ['planBalance', 'planRemaining', 'planResetAt']) assert.equal(fields()[name].text, '')
+  assert.doesNotMatch(JSON.stringify(render(Component(props))), /tomorrow/)
   // "Copy listed price" stages the custom price in the listed currency.
   const copy = nodes.find(n => n.type === 'button' && n.children.includes(dictionaries[options.locale].zh.fillCustom))
   copy.props.onClick()
@@ -421,6 +438,61 @@ test('settings page guesses the OS from the browser until the host answers', asy
   const unknown = await renderFor(undefined)
   assert.equal(unknown.platform, undefined)
   assert.ok(unknown.labels.includes(unknown.zh.titleStyle), 'unknown OS shows everything')
+})
+
+test('the plugin list, sidebar and settings share a bell by default and opt into the same peeking icon', () => {
+  const { ctx, entry, disposers } = readyCtx({ notify: false, tray: false, spend: false })
+  const assets = []
+  loadClient({ asset: path => { assets.push(path); return '/mounted/' + path } }).apply(ctx)
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
+  const [bell, peek] = assets
+  for (const ref of assets) {
+    const file = new URL(import.meta.resolve(ref.slice('plugins/'.length)))
+    const rev = createHash('sha1').update(readFileSync(file)).digest('hex').slice(0, 12)
+    assert.ok(ref.includes('-' + rev + '.'), 'immutable package asset URL matches its bytes')
+  }
+  assert.equal(bell, 'plugins/dsh-notify-tray/' + manifest.icon.slice('./lib/'.length))
+  assert.match(bell, /\/bell-\w+\.svg$/u)
+  assert.match(peek, /\/mascot-peeking-\w+\.webp$/u)
+  for (const name of ['settings.section.icon', 'sidebar.panellist']) {
+    const image = render(entry(name).Component({ size: 20 }))
+    assert.equal(image.props.src, '/mounted/' + bell)
+    assert.equal(image.props.className, 'dnt-plugin-icon')
+    assert.equal(image.props.alt, '')
+  }
+  const overlay = entry('shell.overlay', 'notify-tray.icon')
+  const style = () => overlay.Component(pageProps(overlay.options.inject()))
+  const toggle = name => {
+    const { options, Component } = entry(name)
+    const t = ctx.locale.bind(options.locale)
+    const nodes = collect(render(Component(pageProps(options.inject(), { t }))))
+    assert.ok(nodes.some(n => n.props.className === 'dnt-plugin-icon'), 'preview beside the switch')
+    return nodes.find(n => n.type === 'Switch' && n.props.label === t('animatedIcon')).props
+  }
+  assert.equal(style(), null)
+  assert.equal(toggle('plugins.bundle.config').checked, false)
+  toggle('plugins.bundle.config').onChange(true)
+  assert.equal(toggle('settings.section').checked, true)
+  const css = style().children[0]
+  assert.ok(css.includes('/mounted/' + peek))
+  assert.ok(css.includes('[data-plugin-package="dsh-notify-tray"]'))
+  assert.ok(css.includes('[data-plugin-detail="dsh-notify-tray"]'))
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*animation: dnt-peek/u)
+  toggle('main').onChange(false)
+  assert.equal(style(), null)
+  for (const dispose of disposers.reverse()) dispose()
+})
+
+test('windows without package assets keep a usable bell and omit the animation switch', () => {
+  const { ctx, entry, disposers } = readyCtx({ animatedIcon: true })
+  loadClient({ asset: null }).apply(ctx)
+  const { options, Component } = entry('main')
+  const t = ctx.locale.bind(options.locale)
+  const nodes = collect(render(Component(pageProps(options.inject(), { t }))))
+  assert.equal(nodes.some(n => n.props.label === t('animatedIcon')), false)
+  assert.equal(entry('shell.overlay', 'notify-tray.icon'), undefined)
+  assert.equal(render(entry('sidebar.panellist').Component({ size: 16 })).type, 'svg')
+  for (const dispose of disposers.reverse()) dispose()
 })
 
 test('the plugin detail embeds the shared form without a second heading or update button', () => {

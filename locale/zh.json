@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "小鲸鱼通知站",
-    "description": "提供任务通知、状态栏小鲸鱼（macOS / Linux），查看今日花费与套餐额度",
+    "description": "提供任务通知、状态栏进度，以及花费统计与额度查询。",
     "detail": "README.md"
   }
 }

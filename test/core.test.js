@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildView, elapsed, money, spendOf, wrapText } from '../lib/format.js'
-import { asciiIcon, renderIcon } from '../lib/icon.js'
-import { flatten, iconSpec, whaleFrames, whalePaths, whaleSvg } from '../lib/whale.js'
+import { buildView, elapsed, money, spendOf } from '../lib/format.js'
+import { renderIcon } from '../lib/icon.js'
+import { flatten, iconSpec, whaleAnimation, whalePaths } from '../lib/whale.js'
 import { billedToDeepseek, Ledger, priceFor } from '../lib/ledger.js'
 import { classifyQuestion, Tracker } from '../lib/tracker.js'
 
@@ -124,7 +124,7 @@ test('view: attention beats running; title says what needs you, never money', ()
   const v = buildView(tasks, usage, { spendSource: 'auto' }, now)
   assert.equal(v.state, 'attention')
   assert.equal(v.title, '待处理 1')
-  assert.equal(v.badge, '1')
+  assert.ok(v.tooltip.includes(v.menu[0].label))
   assert.equal(v.menu[0].label, '1 件事等你 · 1 个在跑')
   assert.ok(v.tooltip.includes('账户余额 ¥98.7'))
   const labels = v.menu.filter(r => !r.separator).map(r => r.label)
@@ -176,10 +176,10 @@ test('view: recent failure shows error, idle otherwise', () => {
 test('whale: every state has geometry, running animates, holes cut through', () => {
   const spec = iconSpec()
   assert.deepEqual(Object.keys(spec.frames), ['idle', 'running', 'attention', 'error', 'done'])
-  assert.ok(whaleFrames('running').length >= 8, 'running is a real animation')
+  assert.ok(whaleAnimation('running').frames.length >= 8, 'running is a real animation')
   assert.equal(spec.anim.running.loop, true)
   assert.equal(spec.anim.done.loop, false, 'the celebration plays once')
-  assert.equal(whaleFrames('idle').length, 1)
+  assert.equal(whaleAnimation('idle').frames.length, 1)
   assert.ok(whalePaths('attention').length > whalePaths('idle').length)
   // Every frame of every state stays inside the crop box.
   for (const state of Object.keys(spec.frames)) {
@@ -191,20 +191,26 @@ test('whale: every state has geometry, running animates, holes cut through', () 
     }
   }
   assert.ok(flatten(whalePaths('idle')).every(poly => poly.length > 2))
-  assert.ok(whaleSvg({ state: 'error' }).startsWith('<svg'))
 
   const size = 32
   const px = renderIcon(size, 'running')
   assert.equal(px.length, size * size * 4)
   assert.equal(px[0], 0, 'corner is transparent')
-  const art = asciiIcon(size, 'idle').split('\n')
-  assert.equal(art.length, size)
+  const idle = renderIcon(size, 'idle')
+  const art = Array.from({ length: size }, (_, y) => {
+    let row = ''
+    for (let x = 0; x < size; x++) {
+      const alpha = idle[(y * size + x) * 4]
+      row += alpha > 160 ? '#' : alpha > 60 ? '+' : ' '
+    }
+    return row
+  })
   assert.ok(art.some(row => row.includes('#')), 'body is filled')
   // The eye is a hole: a transparent pixel surrounded by opaque ones inside the head.
   const eyeRow = art.find(row => /#+ {2,}#+/u.test(row))
   assert.ok(eyeRow, 'eye hole present')
   // Unknown states fall back to the idle whale instead of throwing.
-  assert.equal(renderIcon(16, 'nope').length, 16 * 16 * 4)
+  assert.deepEqual(renderIcon(size, 'nope'), idle)
 })
 
 test('linux: session bus address covers dbus-launch abstract sockets and the systemd user bus', async () => {
@@ -296,7 +302,6 @@ test('view: the menu stays short and shallow enough not to run off the screen ed
   const account = v.menu.find(r => r.id === 'account')
   assert.equal(account.label, '余额 ¥189.4')
   assert.ok(account.children.some(r => r.label === 'Kimi'))
-  assert.deepEqual(wrapText('a；b', 36), ['a；b'])
 })
 
 test('view: many tasks fold into one "还有 n 个" row; recent caps at six', () => {

@@ -35,6 +35,7 @@ test('catalog: quota spec picks the plan endpoint, then the provider one, then a
   assert.equal(quotaSpecFor('glm', 'pro-cny').url, 'https://open.bigmodel.cn/api/monitor/usage/quota/limit')
   assert.equal(quotaSpecFor('glm', 'pro-usd').url, 'https://api.z.ai/api/monitor/usage/quota/limit')
   assert.equal(quotaSpecFor('claude', 'pro'), undefined)
+  assert.equal(quotaSpecFor('none', '', 'https://previous.example/quota'), undefined)
   const typed = quotaSpecFor('custom', '', 'https://api.minimaxi.com/v1/coding_plan/remains')
   assert.equal(typed.kind, 'minimax-remains')
   assert.equal(kindForUrl('https://example.com/x'), 'generic')
@@ -141,6 +142,9 @@ test('quota: parsers normalize each provider shape and fetchQuota reports errors
 
   assert.ok(PARSERS['xai-key']({ api_key_id: 'k1', name: 'dev' }).lines[0].includes('有效'))
   assert.equal(PARSERS.generic({ data: { credit_balance: 12 } }).lines[0], 'credit_balance 12')
+  assert.deepEqual(PARSERS.generic({ data: { remaining: '0', credits: 12 } }), { remaining: 0, lines: ['credits 12'] })
+  assert.equal(PARSERS.generic({ limits: [{ remaining: 15 }, { remaining: 20 }] }).remaining, undefined)
+  assert.throws(() => PARSERS.generic({ remaining: ' ' }))
   assert.throws(() => PARSERS['zai-quota']({ code: 401, msg: 'bad key' }), /bad key/u)
 
   const calls = []

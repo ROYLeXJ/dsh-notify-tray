@@ -1,7 +1,7 @@
 {
   "name": "dsh-notify-tray",
-  "version": "0.1.20",
-  "description": "DeepSeek Harness 通知 + 状态栏插件：任务完成、需要输入、需要选择时弹系统通知（macOS / Windows / Linux）；macOS 与 Linux（含 UOS、Deepin、麒麟）状态栏常驻小图标，显示任务进度与花费。Windows 没有状态栏，只弹通知。",
+  "version": "0.1.21",
+  "description": "DeepSeek Harness 插件，提供任务通知、花费统计与额度查询。macOS 与 Linux 支持状态栏进度，Windows 仅提供系统通知。",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -14,10 +14,11 @@
   ],
   "type": "module",
   "main": "./lib/index.js",
-  "icon": "./icon.webp",
+  "icon": "./lib/assets/bell-3f4f7b4c6bcd.svg",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./assets/*": "./lib/assets/*",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
@@ -25,12 +26,9 @@
   "files": [
     "lib",
     "assets/notify-icon.png",
-    "assets/mascot-peeking.png",
-    "assets/mascot-peeking.prompt.txt",
     "assets/preview.svg",
     "assets/tray-darwin.js",
     "locale",
-    "icon.webp",
     "cordis.patch.yml",
     "README.md",
     "README.zh-CN.md",
@@ -55,7 +53,6 @@
   },
   "scripts": {
     "test": "node --test --test-force-exit test/*.test.js",
-    "version": "node scripts/sync-readme-version.mjs && git add README.md README.zh-CN.md README.en.md",
     "update-prices": "node scripts/update-models-dev.mjs"
   },
   "dsh": {

@@ -18,7 +18,6 @@ const all = args.has('--all')
 const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
 const realView = join(home, 'storages', 'dsh-notify-tray', 'view.json')
 const demoDir = join(home, 'storages', 'dsh-notify-tray', 'demo')
-const icon = iconSpec()
 const title = '演示任务'
 const usage = { tokens: { total: 128_000, output: 3_200 }, balance: 88.8, balanceSpend: 0.42, currency: 'CNY' }
 const cfg = { spendSource: 'auto', errorHoldMinutes: 10 }
@@ -66,7 +65,7 @@ let cleanup = async () => {}
 if (live) {
   let backup
   try { backup = await readFile(realView) } catch {}
-  await writeFile(join(dirname(realView), 'icon.json'), JSON.stringify(icon))
+  await writeFile(join(dirname(realView), 'icon.json'), JSON.stringify(iconSpec()))
   show = async view => {
     const tmp = `${realView}.demo-tmp`
     await writeFile(tmp, JSON.stringify(view))
@@ -76,7 +75,7 @@ if (live) {
   console.log('驱动真实的状态栏鲸鱼（结束后恢复原状）。如果 DSH 里正有任务在跑，它会把演示盖掉。')
 } else {
   await mkdir(demoDir, { recursive: true })
-  const tray = await startTray({ stateDir: demoDir, icon, onAction: id => console.log(`   （菜单点击：${id}）`), logger: console })
+  const tray = await startTray({ stateDir: demoDir, onAction: id => console.log(`   （菜单点击：${id}）`), logger: console })
   show = view => tray.update(view)
   cleanup = () => tray.stop()
   console.log('菜单栏里会多出一只演示用的鲸鱼（结束后消失）。macOS 26 放不下时会把它收进「«」里。')
@@ -89,7 +88,7 @@ try {
   await show(view('idle'))
   await countdown(5)
 
-  say('② 工作中：鲸鱼摆尾游泳、鼻子前冒泡泡（12 帧循环），旁边「运行中 1」；菜单里是「演示任务 · 3 分钟 · bash」')
+  say('② 工作中：鲸鱼摆尾游泳、鼻子前冒泡泡（12 帧循环），旁边「运行中 1」；菜单里是「演示任务 · 3 分钟」')
   await show(view('running'))
   await countdown(6)
 
@@ -101,7 +100,7 @@ try {
   await show(view('input'))
   await countdown(7)
 
-  say('⑤ 工作完成：鲸鱼跳一下、撒星星（绿色几秒），然后回到安静状态；菜单里「最近结束」有这条')
+  say('⑤ 工作完成：鲸鱼跳一下、撒星星，然后回到安静状态；菜单里「最近结束」有这条')
   await show(view('completed'))
   await countdown(7)
 
@@ -110,7 +109,7 @@ try {
     await show(view('approval'))
     await countdown(7)
 
-    say('⑦ 刚失败：鼻子前一个「×」；菜单第一行「刚才有任务失败了」')
+    say('⑦ 刚失败：鼻子前一个「×」；菜单第一行「有任务失败了」')
     await show(view('failed'))
     await countdown(8)
   }

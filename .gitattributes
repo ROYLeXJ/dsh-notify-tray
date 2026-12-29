@@ -1,0 +1,2 @@
+# DSH package asset filenames include a digest of the file bytes.
+lib/assets/*.svg text eol=lf

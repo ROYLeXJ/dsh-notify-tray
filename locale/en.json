@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Whale Notify Station",
-    "description": "Task notifications, status-bar whale (macOS / Linux), and daily spend & plan quota",
+    "description": "Task notifications, status bar progress, spend tracking, and quota checks.",
     "detail": "README.md"
   }
 }

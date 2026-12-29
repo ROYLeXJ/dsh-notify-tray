@@ -21,7 +21,7 @@ function modulesFor(state = { spend: true }) {
   return {
     state,
     modules: () => ({ notify: true, tray: false, spend: state.spend }),
-    onModules: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+    onSettings: fn => { listeners.add(fn); return () => listeners.delete(fn) },
     flip(spend) { const before = { notify: true, tray: false, spend: state.spend }; state.spend = spend; for (const fn of listeners) fn({ ...before, spend }, before) },
   }
 }
@@ -81,6 +81,7 @@ test('quota refreshes share matching requests and discard a late reading after a
   const ctx = { effect() {}, inject() {}, get: () => ({ resolve: () => ({ value: 'test-key' }) }) }
   setupSpend(ctx, host)
   const first = host.pollQuota()
+  await nextTurn() // The first request has left before the provider changes.
   cfg.planApiKeyEnv = 'SECOND'
   const second = host.pollQuota(true)
   const duplicate = host.pollQuota()
@@ -89,7 +90,7 @@ test('quota refreshes share matching requests and discard a late reading after a
   requests[1].resolve(new Response('{"remaining":42}'))
   const reading = await second
   assert.equal(reading.signature, 'SECOND')
-  assert.deepEqual(reading.data.lines, ['remaining 42'])
+  assert.deepEqual(reading.data, { remaining: 42, lines: [] })
   assert.equal(await duplicate, reading)
   requests[0].resolve(new Response('{"remaining":17}'))
   assert.equal(await first, undefined)
@@ -97,7 +98,7 @@ test('quota refreshes share matching requests and discard a late reading after a
 })
 
 test('balance polling serializes periodic and idle refreshes and ignores responses after unload', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   const requests = []
   const ledger = new Ledger({ now })
   const host = { ...modulesFor(), cfg: { balancePollMinutes: 1 }, ledger, account: {}, logger: {} }
@@ -133,7 +134,7 @@ test('balance polling serializes periodic and idle refreshes and ignores respons
 })
 
 test('the spend module off polls no balance or quota; switched back on it reads both at once', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
   const fetched = []
   t.mock.method(globalThis, 'fetch', async url => { fetched.push(url); return new Response('{"remaining":5}') })
   const requests = []
@@ -166,8 +167,105 @@ test('the spend module off polls no balance or quota; switched back on it reads 
 
   switches.flip(true)
   assert.equal(requests.length, 1, 'balance read as soon as the module is back')
-  t.mock.timers.tick(15_000)
   await nextTurn()
+  assert.deepEqual(fetched, ['https://quota.example/'], 'quota read as soon as the module is back')
+})
+
+test('disabling spend cancels catalog retries and rejects results from a previous run', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const loads = []
+  let npm = 0
+  const host = { ...modulesFor(), cfg: {}, debug() {}, refresh() {} }
+  const ctx = {
+    inject() {},
+    effect(fn, label) { if (label === 'notify-tray: price catalog') t.after(fn()) },
+  }
+  setupSpend(ctx, host, {
+    loadCatalog: () => new Promise(resolve => loads.push(resolve)),
+    globalDir: async () => { npm++ },
+  })
+  loads[0]()
   await nextTurn()
-  assert.deepEqual(fetched, ['https://quota.example/'], 'quota read on the next tick')
+  assert.equal(npm, 1)
+  host.flip(false)
+  t.mock.timers.tick(11 * 60_000)
+  assert.equal(loads.length, 1)
+  host.flip(true)
+  host.flip(false)
+  host.flip(true)
+  loads[1]({ file: 'stale' })
+  await nextTurn()
+  assert.equal(host.pi, undefined)
+  loads[2]({ file: 'current' })
+  await nextTurn()
+  assert.equal(host.pi.file, 'current')
+  host.flip(false)
+  host.flip(true)
+  assert.equal(loads.length, 3, 'a loaded catalog can be reused')
+})
+
+test('disabling spend during credential lookup or a request blocks fallback and late readings', async t => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => requests.push(resolve)))
+  const cfg = { planAutoQuota: true, planApiKeyEnv: 'DSH_TRAY_TEST_FALLBACK' }
+  process.env[cfg.planApiKeyEnv] = 'env-key'
+  t.after(() => { delete process.env[cfg.planApiKeyEnv] })
+  const host = {
+    ...modulesFor(), cfg, refresh() {}, debug() {},
+    quotaSpec: () => ({ kind: 'generic', url: 'https://quota.example/' }),
+    quotaSignature: () => cfg.planApiKeyEnv,
+  }
+  setupSpend({ effect() {}, inject() {}, get: () => ({ resolve: async () => ({ value: 'saved-key' }) }) }, host)
+  const early = host.pollQuota()
+  host.flip(false)
+  await nextTurn()
+  assert.equal(requests.length, 0, 'no request if the saved key arrives after deactivation')
+  assert.equal(await early, undefined)
+  host.flip(true)
+  const late = host.pollQuota()
+  await nextTurn()
+  host.flip(false)
+  requests[0](new Response('{}', { status: 401 }))
+  await nextTurn()
+  assert.equal(requests.length, 1, 'no second attempt using the environment')
+  assert.equal(await late, undefined)
+  assert.equal(host.quota, undefined)
+})
+
+test('manual quota survives auto-refresh being off and a changed interval takes effect right away', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const cfg = { planAutoQuota: false, quotaPollMinutes: 10, planApiKeyEnv: 'TEST' }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ remaining: ++calls })))
+  const host = {
+    ...modulesFor(), cfg, refresh() {}, debug() {},
+    quotaSpec: () => ({ kind: 'generic', url: 'https://quota.example/' }),
+    quotaSignature: () => cfg.planApiKeyEnv,
+  }
+  setupSpend({
+    effect(fn, label) { if (label === 'notify-tray: quota poll') t.after(fn()) },
+    inject() {},
+    get: () => ({ resolve: () => ({ value: 'test-key' }) }),
+  }, host)
+  cfg.planApiKeyEnv = 'NEW'
+  const request = host.pollQuota(true)
+  host.flip(true) // Settings watcher observes the save just after a manual refresh.
+  const manual = await request
+  t.mock.timers.tick(11 * 60_000)
+  assert.equal(calls, 1)
+  assert.equal(manual.ok, true)
+  assert.equal(host.quota, manual)
+  cfg.planAutoQuota = true
+  cfg.quotaPollMinutes = 1
+  host.flip(true)
+  await nextTurn()
+  assert.equal(calls, 2)
+  t.mock.timers.tick(60_000)
+  await nextTurn()
+  assert.equal(calls, 3)
+  cfg.planAutoQuota = false
+  host.flip(true)
+  t.mock.timers.tick(60_000)
+  assert.equal(calls, 3)
+  assert.equal(host.quota.data.remaining, 3)
 })

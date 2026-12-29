@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { createHost } from '../lib/host/context.js'
+import { createHost, watchSettings } from '../lib/host/context.js'
 import { setupNotifications } from '../lib/host/notify.js'
 import { setupRoutes } from '../lib/host/routes.js'
 import { setupTray } from '../lib/host/tray.js'
@@ -43,9 +43,9 @@ function fakeCtx() {
 const vol = value => ({ get: () => value })
 
 /** Call a route handler and capture the response it writes (every GET handler answers synchronously). */
-function request(route, url, method = 'GET') {
+function request(route, url, method = 'GET', peer) {
   const res = { headers: {}, setHeader(name, value) { this.headers[name] = value }, end(body) { this.body = body } }
-  route.handler({ method, url }, res)
+  route.handler({ method, url }, res, peer)
   return res
 }
 const getJson = (route, url) => JSON.parse(request(route, url).body)
@@ -188,6 +188,8 @@ test('session events update state without emitting browser notifications', async
   // The catalog route serves the plan presets the page's pickers are built from.
   const catalog = getJson(routes['/notify-tray/catalog'], '/notify-tray/catalog')
   assert.ok(catalog.providers.some(p => p.id === 'kimi' && p.plans.some(x => x.id === 'cn-pro')))
+  assert.deepEqual(Object.keys(catalog), ['providers'])
+  assert.ok(catalog.providers.every(p => !('prices' in p)))
 })
 
 function notificationHost(t, platform, profile = 'web') {
@@ -377,7 +379,7 @@ test('macOS filters muted, disabled and focused notices and closes window alerts
   await page.tick()
   assert.equal(page.shown.length, 1)
   settings.notify = false
-  host.emitModules(host.modules(), { ...host.modules(), notify: true })
+  host.emitSettings(host.modules(), { ...host.modules(), notify: true })
   approval('E')
   assert.deepEqual(poll('after=' + state.seq).events.map(n => [n.kind, n.key]), [['withdraw', 'D']])
   await page.tick()
@@ -638,17 +640,14 @@ test('on macOS a notification click still brings the desktop window forward', ()
   for (const dispose of ctx.disposers) dispose?.()
 })
 
-test('settings mascot serves the upper-body peeking sprite through the guarded host route', async () => {
+test('legacy DSH checks sign-in and method before serving the settings catalog', () => {
   const ctx = fakeCtx()
   setupRoutes(ctx, { cfg: {}, tracker: {} })
-  const mascot = method => request(ctx.routes['/notify-tray/mascot'], '/notify-tray/mascot', method)
-  const image = mascot('GET')
-  assert.equal(image.statusCode, 200)
-  assert.equal(image.headers['content-type'], 'image/png')
-  assert.deepEqual(image.body, readFileSync(new URL('../assets/mascot-peeking.png', import.meta.url)))
-  assert.equal(mascot('POST').statusCode, 405)
+  const route = ctx.routes['/notify-tray/catalog']
+  assert.equal(request(route, route.path).statusCode, 200)
+  assert.equal(request(route, route.path, 'POST').statusCode, 405)
   ctx.rejection = 403
-  const denied = mascot('GET')
+  const denied = request(route, route.path)
   assert.equal(denied.statusCode, 403)
   assert.equal(denied.body, undefined)
 })
@@ -658,12 +657,8 @@ test('newer DSH admits requests itself: routes require sign-in and answer only a
   ctx.services.connection = {} // `requestRejection` is gone since DSH 0.2.2-rc.3
   setupRoutes(ctx, createHost(ctx, {}))
   for (const route of Object.values(ctx.routes)) assert.equal(route.auth, 'required')
-  const route = ctx.routes['/notify-tray/mascot']
-  const call = (method, peer) => {
-    const res = { headers: {}, setHeader(name, value) { this.headers[name] = value }, end(body) { this.body = body } }
-    route.handler({ method, url: '/notify-tray/mascot' }, res, peer)
-    return res
-  }
+  const route = ctx.routes['/notify-tray/catalog']
+  const call = (method, peer) => request(route, route.path, method, peer)
   assert.equal(call('GET', { id: 'peer' }).statusCode, 200)
   assert.equal(call('POST', { id: 'peer' }).statusCode, 405)
   const refused = call('GET')
@@ -708,7 +703,7 @@ test('the notify module off sends nothing new and takes back what is still shown
   assert.deepEqual(delivered, [['show', 'one']])
 
   settings.notify = false
-  host.emitModules(host.modules(), { ...host.modules(), notify: true })
+  host.emitSettings(host.modules(), { ...host.modules(), notify: true })
   await settle()
   assert.deepEqual(delivered, [['show', 'one'], ['withdraw', 'one']])
   host.tracker.sessionEvent({ id: 'two' }, { type: 'approval/asked', data: { id: 'b' } })
@@ -739,4 +734,68 @@ test('the spend module off files no usage and sends no money to the settings pag
   assert.deepEqual([state.usage, state.spend, state.pricing, state.plan], [null, null, null, null])
   assert.equal(state.summary.today.completed, 1, 'tasks are still tracked')
   for (const dispose of ctx.disposers || []) dispose?.()
+})
+
+test('the idle tray follows live edits, expires a changed error hold and stops updating when disabled', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: new Date(2026, 11, 29, 12).getTime() })
+  const ctx = fakeCtx()
+  const config = { tray: true, planProvider: 'custom', planName: vol('Plan A'), errorHoldMinutes: 10 }
+  const host = createHost(ctx, config, { platform: 'darwin' })
+  const views = []
+  let stops = 0
+  const start = async () => ({ update: view => views.push(view), stop: () => { stops++ } })
+  watchSettings(ctx, host, config)
+  setupTray(ctx, host, { start })
+  t.after(() => { for (const dispose of ctx.disposers) dispose?.() })
+  await host.syncTray()
+  assert.match(views.at(-1).tooltip, /Plan A/)
+  config.planName = vol('Plan B')
+  const tick = ms => t.mock.timers.tick(ms)
+  tick(2000)
+  tick(300)
+  assert.match(views.at(-1).tooltip, /Plan B/)
+  const end = kind => host.tracker.sessionEvent({ id: 'test' }, { type: 'turn/end', data: { reason: { kind } } })
+  end('error')
+  tick(300)
+  assert.equal(views.at(-1).state, 'error')
+  config.errorHoldMinutes = 1
+  tick(2000)
+  tick(300)
+  tick(58_000)
+  tick(300)
+  assert.equal(views.at(-1).state, 'idle', 'the new deadline replaces the old ten-minute timer')
+  end('completed')
+  tick(300)
+  assert.equal(views.at(-1).state, 'done')
+  config.tray = false
+  tick(2000)
+  assert.equal(stops, 1)
+  const count = views.length
+  tick(10_000)
+  assert.equal(views.length, count)
+  config.tray = true
+  tick(2000)
+  await host.syncTray()
+  assert.equal(views.at(-1).state, 'idle')
+})
+
+test('a helper that exhausts its restarts exposes Retry and can be brought back', async t => {
+  const ctx = fakeCtx()
+  const host = createHost(ctx, { tray: true, spend: false }, { platform: 'darwin' })
+  let fail
+  let starts = 0
+  setupTray(ctx, host, { start: async ({ onFailure }) => {
+    fail = onFailure
+    starts++
+    return { update() {}, stop() {} }
+  } })
+  t.after(() => { for (const dispose of ctx.disposers) dispose?.() })
+  await host.syncTray()
+  fail(new Error('helper quit'))
+  assert.equal(host.trayStatus().shown, false)
+  assert.equal(host.trayStatus().failed, true)
+  await host.showTrayAgain()
+  assert.equal(starts, 2)
+  assert.equal(host.trayStatus().shown, true)
+  assert.equal(host.trayStatus().failed, false)
 })
