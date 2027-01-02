@@ -225,9 +225,9 @@ test('only versions after the verified one count as newer, in both halves', () =
   const [copy] = /var VERIFIED_DSH = [\s\S]*?\n {4}\}\r?\n/u.exec(source)
   const browser = new Function(`${copy}; return { VERIFIED_DSH, newerThanVerified }`)()
   assert.equal(browser.VERIFIED_DSH, VERIFIED_DSH)
-  assert.equal(VERIFIED_DSH, '0.4.0-rc.1', 'the versions below are chosen around this one')
+  assert.equal(VERIFIED_DSH, '0.4.0-rc.2', 'the versions below are chosen around this one')
   for (const newer of [newerThanVerified, browser.newerThanVerified]) {
-    for (const version of ['0.1.9', '0.2.1-rc.2', '0.2.2-rc.5', '0.2.10', '0.3.0-rc.5', '0.3.0', '0.4.0-alpha.9', '0.4.0-rc', '0.4.0-rc.0', '0.4.0-rc.1', '0.4.0-rc.1+build']) assert.equal(newer(version), false, version)
-    for (const version of ['0.4.0-rc.2', '0.4.0-rc.10', '0.4.0-rc.1.1', '0.4.0', '0.4.1-alpha.1', '0.10.0', '1.0.0-rc.1', undefined, 'next']) assert.equal(newer(version), true, String(version))
+    for (const version of ['0.1.9', '0.2.1-rc.2', '0.2.2-rc.5', '0.2.10', '0.3.0-rc.5', '0.3.0', '0.4.0-alpha.9', '0.4.0-rc', '0.4.0-rc.0', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.2+build']) assert.equal(newer(version), false, version)
+    for (const version of ['0.4.0-rc.3', '0.4.0-rc.10', '0.4.0-rc.2.1', '0.4.0', '0.4.1-alpha.1', '0.10.0', '1.0.0-rc.1', undefined, 'next']) assert.equal(newer(version), true, String(version))
   }
 })

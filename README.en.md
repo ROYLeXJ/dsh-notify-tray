@@ -15,7 +15,7 @@ Task notifications for DeepSeek Harness (DSH), plus quick access to progress and
 - **Status-bar whale** On macOS and Linux, click the icon to check progress or open a session.
 - **Spend & plan** View today’s estimated spend and remaining quota. Check your provider’s bill for exact charges.
 
-The plugin shows a bell by default. Turn on **Animated peek icon** for a peeking little whale. The status-bar icon stays the same.
+The plugin shows a bell by default. In settings, open **Appearance** and turn on **Animated peek icon** for a peeking little whale. The status-bar icon stays the same.
 
 Missing alerts? Check notification permissions and Do Not Disturb. On the web, allow site notifications and keep the tab open.
 

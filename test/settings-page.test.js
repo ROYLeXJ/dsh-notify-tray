@@ -94,7 +94,7 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   assert.ok(sectionIds.length > 0 && sectionIds.every(id => !mainIds.includes(id)))
 
   const zhDict = dictionaries[options.locale].zh
-  // The first screen: three module tiles on top, the notifications tab below them.
+  // The first screen: three module tiles and Appearance on top, the notifications tab below them.
   const count = (nodes, type) => nodes.filter(n => n.type === type).length
   const live = client.__settingsLive
   let nodes = collect(render(Component(props)))
@@ -105,10 +105,10 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   assert.equal(count(nodes, 'SettingsForm'), 0, 'no manual-save footer or discard-on-unmount wrapper')
   assert.ok(nodes.some(n => n.props.className === 'dnt-label' && n.children.includes(zhDict.version)), 'the version is the last row')
   const tabs = nodes.filter(n => n.props.role === 'tab')
-  assert.deepEqual(tabs.map(n => n.props['aria-selected']), [true, false, false], 'notifications open first')
-  assert.deepEqual(nodes.filter(n => n.props.className === 'dnt-tile-label').map(n => n.children[0]), [zhDict.notify, zhDict.tray, zhDict.spend], 'three modules side by side')
+  assert.deepEqual(tabs.map(n => n.props['aria-selected']), [true, false, false, false], 'notifications open first')
+  assert.deepEqual(nodes.filter(n => n.props.className === 'dnt-tile-label').map(n => n.children[0]), [zhDict.notify, zhDict.tray, zhDict.spend, zhDict.appearance], 'three modules and Appearance side by side')
   assert.equal(count(nodes, 'Checkbox'), 5, 'five notify checkboxes in one row')
-  assert.equal(count(nodes, 'Switch'), 7, 'three modules, sound, quiet-while-focused, icon and sidebar')
+  assert.equal(count(nodes, 'Switch'), 5, 'three modules, sound and quiet-while-focused')
   assert.equal(count(nodes, 'SegmentedControl'), 0)
   assert.equal(count(nodes, 'select'), 0, 'spend options live in their own tab')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
@@ -128,7 +128,7 @@ test('DSH Settings and the sidebar shortcut edit the same whale preferences', as
   nodes = collect(render(Component(props)))
   assert.equal(count(nodes, 'Checkbox'), 0)
   assert.equal(count(nodes, 'SegmentedControl'), 1, 'menu-bar label style')
-  assert.equal(count(nodes, 'Switch'), 6, 'three modules, spend beside the icon, icon and sidebar')
+  assert.equal(count(nodes, 'Switch'), 4, 'three modules and spend beside the icon')
   assert.equal(count(nodes, 'SettingsValueField'), 1, 'failure hold')
   const tray = { supported: true, enabled: true, shown: false, failed: true }
   live.live.state = { platform: 'darwin', tray }
@@ -393,9 +393,9 @@ test('layout: the arrangement switch at the top right picks tiles or one combine
   nodes = page.nodes()
   assert.ok(!nodes.some(n => n.props.role === 'tablist' || n.props.role === 'tab'))
   const sections = nodes.filter(n => n.props.className === 'dnt-group dnt-module')
-  assert.equal(sections.length, 3)
+  assert.equal(sections.length, 4, 'three modules, then Appearance')
   const labels = nodes.filter(n => n.type === 'Switch' || n.type === 'SegmentedControl' || n.type === 'SettingsValueField').map(n => n.props.label)
-  for (const key of ['notify', 'tray', 'spend', 'sound', 'suppressWhenFocused', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes']) assert.ok(labels.includes(zh[key]), `${key} shown`)
+  for (const key of ['notify', 'tray', 'spend', 'sound', 'suppressWhenFocused', 'titleStyle', 'showSpendInTitle', 'errorHoldMinutes', 'animatedIcon', 'showInSidebar']) assert.ok(labels.includes(zh[key]), `${key} shown`)
   assert.equal(nodes.filter(n => n.type === 'Checkbox').length, 5)
   assert.equal(nodes.filter(n => n.type === 'select').length, 1, 'plan picker on the same page')
   assert.ok(nodes.every(n => !JSON.stringify(n.props).includes('"?')), 'every label has a translation')
@@ -414,6 +414,25 @@ test('layout: the arrangement switch at the top right picks tiles or one combine
   collect(nodes.find(n => n.type === 'header')).find(n => n.props['aria-label'] === zh.layout_modules).props.onClick()
   assert.equal(client.__settingsLive.open.layout, 'modules')
   assert.ok(page.nodes().some(n => n.props.role === 'tablist'))
+})
+
+test('appearance: the icon and sidebar switches show only in their own group, whatever modules are on', async () => {
+  for (const on of [true, false]) {
+    const page = await layoutPage(null, { notify: on, tray: on, spend: on })
+    const { zh, client } = page
+    for (const tab of ['notify', 'tray', 'spend', 'appearance']) {
+      client.__settingsLive.open.tab = tab
+      const nodes = page.nodes()
+      const switches = nodes.filter(n => n.type === 'Switch').map(n => n.props.label)
+      for (const key of ['animatedIcon', 'showInSidebar']) assert.equal(switches.includes(zh[key]), tab === 'appearance', `${key} in ${tab}`)
+      assert.ok(!switches.includes(zh.appearance), 'Appearance has no switch of its own')
+      if (tab === 'appearance') assert.ok(!nodes.some(n => n.props.className === 'dnt-empty'))
+    }
+    client.__settingsLive.open.layout = 'combined'
+    const labels = page.nodes().filter(n => n.type === 'Switch').map(n => n.props.label)
+    assert.deepEqual(labels.slice(-2), [zh.animatedIcon, zh.showInSidebar], 'last on the combined page')
+    assert.ok(!labels.includes(zh.appearance))
+  }
 })
 
 test('layout: a stored choice is used on load; anything else falls back to tiles', async () => {
@@ -443,7 +462,9 @@ test('settings page guesses the OS from the browser until the host answers', asy
 test('the plugin list, sidebar and settings share a bell by default and opt into the same peeking icon', () => {
   const { ctx, entry, disposers } = readyCtx({ notify: false, tray: false, spend: false })
   const assets = []
-  loadClient({ asset: path => { assets.push(path); return '/mounted/' + path } }).apply(ctx)
+  const client = loadClient({ asset: path => { assets.push(path); return '/mounted/' + path } })
+  client.apply(ctx)
+  client.__settingsLive.open.tab = 'appearance'
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
   const [bell, peek] = assets
   for (const ref of assets) {
@@ -485,11 +506,14 @@ test('the plugin list, sidebar and settings share a bell by default and opt into
 
 test('windows without package assets keep a usable bell and omit the animation switch', () => {
   const { ctx, entry, disposers } = readyCtx({ animatedIcon: true })
-  loadClient({ asset: null }).apply(ctx)
+  const client = loadClient({ asset: null })
+  client.apply(ctx)
+  client.__settingsLive.open.tab = 'appearance'
   const { options, Component } = entry('main')
   const t = ctx.locale.bind(options.locale)
   const nodes = collect(render(Component(pageProps(options.inject(), { t }))))
   assert.equal(nodes.some(n => n.props.label === t('animatedIcon')), false)
+  assert.ok(nodes.some(n => n.props.label === t('showInSidebar')), 'the sidebar switch stays')
   assert.equal(entry('shell.overlay', 'notify-tray.icon'), undefined)
   assert.equal(render(entry('sidebar.panellist').Component({ size: 16 })).type, 'svg')
   for (const dispose of disposers.reverse()) dispose()
@@ -497,7 +521,9 @@ test('windows without package assets keep a usable bell and omit the animation s
 
 test('the plugin detail embeds the shared form without a second heading or update button', () => {
   const { ctx, entry, disposers } = readyCtx({ notify: false, spend: false, tray: false })
-  loadClient().apply(ctx)
+  const client = loadClient()
+  client.apply(ctx)
+  client.__settingsLive.open.tab = 'appearance'
   const { options, Component } = entry('plugins.bundle.config')
   assert.equal(options.key, 'dsh-notify-tray')
   const face = options.inject()
@@ -806,7 +832,7 @@ test('a DSH that can no longer open sessions is reported at once', () => {
 })
 
 test('a page served in place of the route is a fault, but a DSH no newer than the verified one is never checked', async () => {
-  for (const [version, kind] of [['9.9.9', 'host'], ['0.4.0-rc.1', undefined], ['0.3.0-rc.5', undefined], ['0.2.2-rc.5', undefined]]) {
+  for (const [version, kind] of [['9.9.9', 'host'], ['0.4.0-rc.2', undefined], ['0.3.0-rc.5', undefined], ['0.2.2-rc.5', undefined]]) {
     let tick
     const client = loadClient({
       window: { __DSH_BOOT__: { release: { version } } }, setTimeout: fn => { tick = fn }, clearTimeout() {},

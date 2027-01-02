@@ -194,7 +194,7 @@ test('session events update state without emitting browser notifications', async
 
 function notificationHost(t, platform, profile = 'web') {
   const ctx = fakeCtx()
-  ctx.get = key => key === 'profileContext' ? { name: profile, runtimeVersion: '0.4.0-rc.1' } : undefined
+  ctx.get = key => key === 'profileContext' ? { name: profile, runtimeVersion: '0.4.0-rc.2' } : undefined
   const settings = { channel: 'system', notifyApproval: true, suppressWhenFocused: true, sound: false }
   const host = createHost(ctx, settings, { platform })
   const native = []
